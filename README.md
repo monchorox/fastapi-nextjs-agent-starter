@@ -74,6 +74,28 @@ Copy `.env.example` to `.env`:
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding window duration in seconds |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Backend base URL used by Next.js |
 
+## Local Ollama Setup
+
+To run a local model with [Ollama](https://ollama.com) without any cloud API keys:
+
+```bash
+ollama pull llama3.2
+```
+
+Set these values in `.env`:
+
+```env
+LLM_API_KEY=ollama
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_MODEL=llama3.2
+```
+
+Or start Ollama via Docker Compose using the `ollama` profile:
+
+```bash
+docker compose --profile ollama up -d
+```
+
 ## License
 
 MIT
