@@ -67,3 +67,27 @@ async def test_rate_limit_enforced_with_security_headers() -> None:
     assert limited.headers["x-content-type-options"] == "nosniff"
     assert limited.headers["x-frame-options"] == "DENY"
     assert limited.headers["referrer-policy"] == "no-referrer"
+
+
+@pytest.mark.anyio
+async def test_config_endpoint_and_security_headers() -> None:
+    mock_app = create_app(Settings())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mock_app), base_url="http://test"
+    ) as client:
+        res = await client.get("/api/config")
+    assert res.status_code == 200
+    assert set(res.json().keys()) == {"mode", "model"}
+    assert res.json()["mode"] == "mock"
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["x-frame-options"] == "DENY"
+    assert res.headers["referrer-policy"] == "no-referrer"
+
+    live_app = create_app(Settings(llm_api_key="sk-secret-test", llm_model="gpt-4o-mini"))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=live_app), base_url="http://test"
+    ) as client:
+        live_res = await client.get("/api/config")
+    assert live_res.status_code == 200
+    assert live_res.json() == {"mode": "live", "model": "gpt-4o-mini"}
+    assert "sk-secret-test" not in live_res.text
