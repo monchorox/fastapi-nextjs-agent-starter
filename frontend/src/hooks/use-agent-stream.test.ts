@@ -319,4 +319,146 @@ describe("useAgentStream", () => {
     expect(result.current.messages).toEqual([]);
     expect(result.current.error).toBeNull();
   });
+    it("retries the previous question without duplicating the user message", async () => {
+    const firstStream = createSSEStream([
+      'event: token\ndata: {"text":"Old response"}\n\n',
+    ]);
+
+    const retryStream = createSSEStream([
+      'event: token\ndata: {"text":"New response"}\n\n',
+    ]);
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(firstStream, { status: 200 }))
+      .mockResolvedValueOnce(new Response(retryStream, { status: 200 }));
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useAgentStream());
+
+    // First, send a question.
+    await act(async () => {
+      await result.current.send("Explain Java inheritance");
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages[1].content).toBe("Old response");
+
+    // Now retry the same question.
+    await act(async () => {
+      await result.current.retryLast();
+    });
+
+    // The API should be called twice: original request + retry.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // The user question should not be duplicated.
+    expect(result.current.messages).toHaveLength(2);
+
+    expect(result.current.messages[0]).toMatchObject({
+      role: "user",
+      content: "Explain Java inheritance",
+    });
+
+    // The old assistant response should be replaced.
+    expect(result.current.messages[1]).toMatchObject({
+      role: "assistant",
+      content: "New response",
+    });
+
+    // Verify that the retry sends the original question.
+    const retryRequest = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+
+    expect(retryRequest.messages).toEqual([
+      {
+        role: "user",
+        content: "Explain Java inheritance",
+      },
+    ]);
+  });
+    it("does not retry while a response is already streaming", async () => {
+    let resolveFetch!: (response: Response) => void;
+
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useAgentStream());
+
+    let sendPromise!: Promise<void>;
+
+    // Start sending a question.
+    act(() => {
+      sendPromise = result.current.send("Explain Java");
+    });
+
+    // Wait until the request is in progress.
+    await waitFor(() => {
+      expect(result.current.isStreaming).toBe(true);
+    });
+
+    // Try to retry while the first request is still running.
+    await act(async () => {
+      await result.current.retryLast();
+    });
+
+    // No second API request should be made.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Complete the original request.
+    resolveFetch(
+      new Response(createSSEStream([]), { status: 200 }),
+    );
+
+    await act(async () => {
+      await sendPromise;
+    });
+
+    expect(result.current.isStreaming).toBe(false);
+  });
+  it("allows retry after the previous request fails", async () => {
+  const retryStream = createSSEStream([
+    'event: token\ndata: {"text":"Successful retry"}\n\n',
+  ]);
+
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(new Response(retryStream, { status: 200 }));
+
+  vi.stubGlobal("fetch", fetchMock);
+
+  const { result } = renderHook(() => useAgentStream());
+
+  // First request fails.
+  await act(async () => {
+    await result.current.send("Explain Java");
+  });
+
+  expect(result.current.error).toBe("Request failed (500)");
+
+  // Retry the failed request.
+  await act(async () => {
+    await result.current.retryLast();
+  });
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(result.current.error).toBeNull();
+
+  expect(result.current.messages).toHaveLength(2);
+  expect(result.current.messages[0]).toMatchObject({
+    role: "user",
+    content: "Explain Java",
+  });
+  expect(result.current.messages[1]).toMatchObject({
+    role: "assistant",
+    content: "Successful retry",
+  });
+});
 });

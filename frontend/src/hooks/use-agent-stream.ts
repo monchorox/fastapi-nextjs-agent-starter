@@ -129,100 +129,145 @@ export function useAgentStream() {
     }
   }, []);
 
+  const runStream = useCallback(async (history: ChatItem[]) => {
+    setError(null);
+
+    const assistantId = crypto.randomUUID();
+
+    setMessages([
+      ...history,
+      { id: assistantId, role: "assistant", content: "", tools: [] },
+    ]);
+
+    setIsStreaming(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/chat/stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: history.map(({ role, content }) => ({ role, content })),
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        throw new Error(`Request failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() ?? "";
+
+        for (const block of blocks) {
+          const parsed = parseSSEBlock(block);
+          if (!parsed) continue;
+
+          if (parsed.event === "token") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: m.content + parsed.data.text }
+                  : m,
+              ),
+            );
+          } else if (parsed.event === "tool_call") {
+            const trace: ToolTrace = {
+              id: parsed.data.id,
+              name: parsed.data.name,
+              status: "running",
+            };
+
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, tools: [...(m.tools ?? []), trace] }
+                  : m,
+              ),
+            );
+          } else if (parsed.event === "tool_result") {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      tools: (m.tools ?? []).map((t) =>
+                        t.id === parsed.data.id
+                          ? {
+                              ...t,
+                              status: "done",
+                              output: parsed.data.output,
+                            }
+                          : t,
+                      ),
+                    }
+                  : m,
+              ),
+            );
+          } else if (parsed.event === "error") {
+            setError(parsed.data.message);
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        setError(err instanceof Error ? err.message : "Streaming error");
+      }
+    } finally {
+      abortRef.current = null;
+      setIsStreaming(false);
+    }
+  }, []);
+
   const send = useCallback(
     async (prompt: string) => {
       const trimmed = prompt.trim();
       if (!trimmed || isStreaming) return;
 
-      setError(null);
-      const userMsg: ChatItem = { id: crypto.randomUUID(), role: "user", content: trimmed };
-      const assistantId = crypto.randomUUID();
-      const nextHistory = [...messages, userMsg];
+      const userMsg: ChatItem = {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: trimmed,
+      };
 
-      setMessages([...nextHistory, { id: assistantId, role: "assistant", content: "", tools: [] }]);
-      setIsStreaming(true);
-
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      try {
-        const res = await fetch(`${API_BASE}/api/chat/stream`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            messages: nextHistory.map(({ role, content }) => ({ role, content })),
-          }),
-          signal: controller.signal,
-        });
-
-        if (!res.ok || !res.body) {
-          throw new Error(`Request failed (${res.status})`);
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-
-          const blocks = buffer.split(/\r?\n\r?\n/);
-          buffer = blocks.pop() ?? "";
-
-          for (const block of blocks) {
-            const parsed = parseSSEBlock(block);
-            if (!parsed) continue;
-
-            if (parsed.event === "token") {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId ? { ...m, content: m.content + parsed.data.text } : m,
-                ),
-              );
-            } else if (parsed.event === "tool_call") {
-              const trace: ToolTrace = {
-                id: parsed.data.id,
-                name: parsed.data.name,
-                status: "running",
-              };
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId ? { ...m, tools: [...(m.tools ?? []), trace] } : m,
-                ),
-              );
-            } else if (parsed.event === "tool_result") {
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === assistantId
-                    ? {
-                        ...m,
-                        tools: (m.tools ?? []).map((t) =>
-                          t.id === parsed.data.id
-                            ? { ...t, status: "done", output: parsed.data.output }
-                            : t,
-                        ),
-                      }
-                    : m,
-                ),
-              );
-            } else if (parsed.event === "error") {
-              setError(parsed.data.message);
-            }
-          }
-        }
-      } catch (err) {
-        if ((err as Error).name !== "AbortError") {
-          setError(err instanceof Error ? err.message : "Streaming error");
-        }
-      } finally {
-        abortRef.current = null;
-        setIsStreaming(false);
-      }
+      await runStream([...messages, userMsg]);
     },
-    [isStreaming, messages],
+    [isStreaming, messages, runStream],
   );
 
-  return { messages, isStreaming, error, send, stop, clear };
+  const retryLast = useCallback(async () => {
+    if (isStreaming) return;
+
+    let lastUserIndex = -1;
+
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        lastUserIndex = i;
+        break;
+      }
+    }
+
+    if (lastUserIndex === -1) return;
+
+    // Keep the conversation up to the latest user question.
+    // The previous assistant response is excluded.
+    const history = messages.slice(0, lastUserIndex + 1);
+
+    await runStream(history);
+  }, [isStreaming, messages, runStream]);
+
+
+  return { messages, isStreaming, error, send, retryLast,stop, clear };
 }

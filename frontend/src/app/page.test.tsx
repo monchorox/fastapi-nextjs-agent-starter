@@ -12,12 +12,17 @@ vi.mock("@/hooks/use-agent-stream", () => ({
 const mockedUseAgentStream = vi.mocked(useAgentStream);
 const writeText = vi.fn<() => Promise<void>>();
 
-function mockMessages(messages: ChatItem[], isStreaming = false) {
+function mockMessages(
+  messages: ChatItem[],
+  isStreaming = false,
+  retryLast = vi.fn().mockResolvedValue(undefined),
+) {
   mockedUseAgentStream.mockReturnValue({
     messages,
     isStreaming,
     error: null,
     send: vi.fn().mockResolvedValue(undefined),
+    retryLast,
     stop: vi.fn(),
     clear: vi.fn(),
   });
@@ -31,6 +36,43 @@ describe("assistant message copy button", () => {
       value: { writeText },
     });
   });
+
+  describe("retry button", () => {
+  it("shows Retry after a response and calls retryLast when clicked", () => {
+    const retryLast = vi.fn().mockResolvedValue(undefined);
+
+    mockMessages(
+      [
+        { id: "user-1", role: "user", content: "Explain Java" },
+        { id: "assistant-1", role: "assistant", content: "Java is a programming language" },
+      ],
+      false,
+      retryLast,
+    );
+
+    render(createElement(HomePage));
+
+    const retryButton = screen.getByRole("button", { name: "Retry" });
+
+    fireEvent.click(retryButton);
+
+    expect(retryLast).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Retry while a response is streaming", () => {
+    mockMessages(
+      [
+        { id: "user-1", role: "user", content: "Explain Java" },
+        { id: "assistant-1", role: "assistant", content: "Java is..." },
+      ],
+      true,
+    );
+
+    render(createElement(HomePage));
+
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});
 
   afterEach(() => {
     cleanup();

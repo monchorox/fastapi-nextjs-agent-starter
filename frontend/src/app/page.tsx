@@ -8,8 +8,8 @@ export default function HomePage() {
   const [canCopy, setCanCopy] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{ messageId: string; text: string } | null>(null);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { messages, isStreaming, error, send, stop, clear } = useAgentStream();
-
+  // const { messages, isStreaming, error, send, stop, clear } = useAgentStream();
+const { messages, isStreaming, error, send, retryLast, stop, clear } = useAgentStream();
   useEffect(() => {
     setCanCopy(typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function");
     return () => {
@@ -90,7 +90,11 @@ export default function HomePage() {
       </section>
 
       {error && <p className="error">{error}</p>}
-
+        {!isStreaming && messages.some((m) => m.role === "user") && (
+  <button type="button" onClick={() => void retryLast()}>
+    Retry
+  </button>
+)}
       <form onSubmit={onSubmit}>
         <input
           value={input}
