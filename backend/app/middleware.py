@@ -74,10 +74,13 @@ class RateLimitMiddleware:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("path") == "/health":
+
+        if scope["type"] != "http" or scope.get("path") in {
+          "/health",
+              "/health/ready",
+}:
             await self.app(scope, receive, send)
             return
-
         client = scope.get("client")
         key = client[0] if client else "unknown"
         now = time.monotonic()
