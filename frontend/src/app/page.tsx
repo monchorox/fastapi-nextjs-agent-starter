@@ -34,8 +34,13 @@ export default function HomePage() {
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
-    void send(input);
+    const prompt = input;
     setInput("");
+    void send(prompt).then((accepted) => {
+      if (!accepted) {
+        setInput((current) => current || prompt);
+      }
+    });
   };
 
   const onClear = () => {
