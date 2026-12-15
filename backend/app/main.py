@@ -4,7 +4,7 @@ import asyncio
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from httpx import AsyncClient, HTTPError, Timeout, TimeoutException
@@ -180,6 +180,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/chat/stream")
     async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse:
+        prompt_length = sum(
+            len(message.content)
+            for message in payload.messages
+            if message.role == "user"
+        )
+        if prompt_length > runtime.max_prompt_length:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Prompt exceeds the maximum length of "
+                    f"{runtime.max_prompt_length} characters."
+                ),
+            )
+
         return StreamingResponse(
             stream_agent_response(payload, runtime),
             media_type="text/event-stream",
