@@ -217,7 +217,7 @@ export function useAgentStream() {
       } catch (err) {
         // A request rejected before streaming must not leave an empty assistant
         // placeholder or a user turn that cannot be retried with a shorter prompt.
-        if (!streamStarted) {
+        if (!streamStarted && (err as Error).name !== "AbortError") {
           setMessages(messages);
         }
         if ((err as Error).name !== "AbortError") {
