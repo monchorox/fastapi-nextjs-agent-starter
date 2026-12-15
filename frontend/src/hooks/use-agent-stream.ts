@@ -50,6 +50,7 @@ export function useAgentStream() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const historyRevisionRef = useRef(0);
   const hasHydratedRef = useRef(false);
 
   useEffect(() => {
@@ -89,6 +90,7 @@ export function useAgentStream() {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY) return;
       if (event.newValue === null) {
+        historyRevisionRef.current += 1;
         abortRef.current?.abort();
         abortRef.current = null;
         setIsStreaming(false);
@@ -99,6 +101,7 @@ export function useAgentStream() {
       try {
         const parsed: unknown = JSON.parse(event.newValue);
         if (Array.isArray(parsed)) {
+          historyRevisionRef.current += 1;
           setMessages(parsed.filter(isValidChatItem));
         }
       } catch {
@@ -117,6 +120,7 @@ export function useAgentStream() {
   }, []);
 
   const clear = useCallback(() => {
+    historyRevisionRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
     setIsStreaming(false);
@@ -130,10 +134,11 @@ export function useAgentStream() {
   }, []);
 
   const send = useCallback(
-    async (prompt: string) => {
+    async (prompt: string): Promise<boolean> => {
       const trimmed = prompt.trim();
-      if (!trimmed || isStreaming) return;
+      if (!trimmed || isStreaming) return false;
 
+      const historyRevisionAtSend = historyRevisionRef.current;
       setError(null);
       const userMsg: ChatItem = { id: crypto.randomUUID(), role: "user", content: trimmed };
       const assistantId = crypto.randomUUID();
@@ -215,18 +220,24 @@ export function useAgentStream() {
           }
         }
       } catch (err) {
-        // A request rejected before streaming must not leave an empty assistant
-        // placeholder or a user turn that cannot be retried with a shorter prompt.
-        if (!streamStarted && (err as Error).name !== "AbortError") {
-          setMessages(messages);
+        const aborted = (err as Error).name === "AbortError";
+        if (!streamStarted && !aborted) {
+          // Do not roll back over a newer transcript accepted from another tab.
+          if (historyRevisionRef.current === historyRevisionAtSend) {
+            setMessages(messages);
+          }
+          setError(err instanceof Error ? err.message : "Streaming error");
+          return false;
         }
-        if ((err as Error).name !== "AbortError") {
+        if (!aborted) {
           setError(err instanceof Error ? err.message : "Streaming error");
         }
+        return true;
       } finally {
         abortRef.current = null;
         setIsStreaming(false);
       }
+      return true;
     },
     [isStreaming, messages],
   );
