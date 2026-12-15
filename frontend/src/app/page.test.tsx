@@ -148,4 +148,23 @@ describe("chat composer", () => {
 
     expect(mockedSend).not.toHaveBeenCalled();
   });
+
+  it("does not submit when Enter is pressed during IME composition", () => {
+    mockMessages([]);
+    render(createElement(HomePage));
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+
+    fireEvent.change(textarea, {
+      target: { value: "Japanese text" },
+    });
+
+    fireEvent.keyDown(textarea, {
+      key: "Enter",
+      isComposing: true,
+    });
+
+    expect(mockedSend).not.toHaveBeenCalled();
+    expect((textarea as HTMLTextAreaElement).value).toBe("Japanese text");
+  });
 });
