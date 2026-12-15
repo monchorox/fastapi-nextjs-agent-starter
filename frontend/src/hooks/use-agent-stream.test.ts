@@ -297,10 +297,12 @@ describe("useAgentStream", () => {
       expect(result.current.messages).toEqual(previousMessages);
     });
 
+    let accepted = true;
     await act(async () => {
-      await result.current.send("A prompt that was rejected");
+      accepted = await result.current.send("A prompt that was rejected");
     });
 
+    expect(accepted).toBe(false);
     expect(result.current.messages).toEqual(previousMessages);
     expect(result.current.error).toBe("Request failed (422)");
     expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]")).toEqual(previousMessages);
@@ -311,12 +313,67 @@ describe("useAgentStream", () => {
 
     const { result } = renderHook(() => useAgentStream());
 
+    let accepted = true;
     await act(async () => {
-      await result.current.send("Will fail");
+      accepted = await result.current.send("Will fail");
     });
 
+    expect(accepted).toBe(false);
     expect(result.current.messages).toEqual([]);
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+
+  it("preserves a newer cross-tab conversation when an in-flight request is rejected", async () => {
+    const previousMessages = [
+      { id: "old-user", role: "user", content: "Earlier question" },
+      { id: "old-assistant", role: "assistant", content: "Earlier answer" },
+    ];
+    const newerMessages = [
+      { id: "new-user", role: "user", content: "Updated in another tab" },
+      { id: "new-assistant", role: "assistant", content: "Newer answer" },
+    ];
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(previousMessages));
+
+    let resolveFetch!: (response: Response) => void;
+    const pendingFetch = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn(() => pendingFetch));
+
+    const { result } = renderHook(() => useAgentStream());
+    await waitFor(() => {
+      expect(result.current.messages).toEqual(previousMessages);
+    });
+
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = result.current.send("A request that will be rejected");
+    });
+    await waitFor(() => {
+      expect(result.current.isStreaming).toBe(true);
+    });
+
+    const serializedNewerMessages = JSON.stringify(newerMessages);
+    act(() => {
+      window.localStorage.setItem(STORAGE_KEY, serializedNewerMessages);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: STORAGE_KEY,
+          newValue: serializedNewerMessages,
+        }),
+      );
+    });
+
+    resolveFetch(new Response(null, { status: 422 }));
+    let accepted = true;
+    await act(async () => {
+      accepted = await sendPromise;
+    });
+
+    expect(accepted).toBe(false);
+    expect(result.current.messages).toEqual(newerMessages);
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]")).toEqual(newerMessages);
   });
 
   it("clears messages when another tab removes the storage key", () => {
