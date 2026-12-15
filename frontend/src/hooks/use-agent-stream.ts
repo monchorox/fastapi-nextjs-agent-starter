@@ -30,6 +30,29 @@ function isValidChatItem(item: unknown): item is ChatItem {
   );
 }
 
+function recentHistoryWithinPromptLimit(history: ChatItem[], maxPromptLength: number): ChatItem[] {
+  const latest = history[history.length - 1];
+  if (!latest || latest.role !== "user" || latest.content.length > maxPromptLength) {
+    return history;
+  }
+
+  let promptLength = latest.content.length;
+  let startIndex = history.length - 1;
+  for (let index = history.length - 2; index >= 0; index -= 1) {
+    const message = history[index];
+    if (message.role === "user") {
+      if (promptLength + message.content.length > maxPromptLength) {
+        // Drop the old user turn and its assistant response together.
+        startIndex = index + 2;
+        break;
+      }
+      promptLength += message.content.length;
+    }
+    startIndex = index;
+  }
+  return history.slice(startIndex);
+}
+
 export function parseSSEBlock(block: string): AgentSSEEvent | null {
   let event = "message";
   let dataLine = "";
@@ -165,7 +188,7 @@ export function useAgentStream() {
 
       let streamStarted = false;
       try {
-        const res = await fetch(`${API_BASE}/api/chat/stream`, {
+        let res = await fetch(`${API_BASE}/api/chat/stream`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -173,6 +196,24 @@ export function useAgentStream() {
           }),
           signal: controller.signal,
         });
+
+        if (!res.ok && res.status === 422) {
+          const maxPromptLength = Number(res.headers.get("X-Max-Prompt-Length"));
+          if (Number.isSafeInteger(maxPromptLength) && maxPromptLength > 0 && trimmed.length <= maxPromptLength) {
+            const recentHistory = recentHistoryWithinPromptLimit(nextHistory, maxPromptLength);
+            if (recentHistory.length < nextHistory.length) {
+              // Keep the full transcript in the UI/storage; send only a recent context window.
+              res = await fetch(`${API_BASE}/api/chat/stream`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  messages: recentHistory.map(({ role, content }) => ({ role, content })),
+                }),
+                signal: controller.signal,
+              });
+            }
+          }
+        }
 
         if (!res.ok || !res.body) {
           throw new Error(`Request failed (${res.status})`);
