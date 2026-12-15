@@ -430,6 +430,62 @@ describe("useAgentStream", () => {
     expect(result.current.messages).toEqual(newerMessages);
   });
 
+  it("retries with recent context while preserving the full saved conversation", async () => {
+    const previousMessages = [
+      { id: "saved-user", role: "user", content: "A much longer earlier question" },
+      { id: "saved-assistant", role: "assistant", content: "An earlier answer" },
+    ];
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(previousMessages));
+
+    const stream = createSSEStream([
+      'event: token\\ndata: {"text":"New answer"}\\n\\n',
+      'event: done\\ndata: {"mode":"mock"}\\n\\n',
+    ]);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ detail: "Prompt exceeds the maximum length of 5 characters." }),
+          {
+            status: 422,
+            headers: {
+              "Content-Type": "application/json",
+              "X-Max-Prompt-Length": "5",
+            },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(stream, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useAgentStream());
+    await waitFor(() => {
+      expect(result.current.messages).toEqual(previousMessages);
+    });
+
+    await act(async () => {
+      await result.current.send("hi");
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const sentBodies = fetchMock.mock.calls.map(([, init]) =>
+      JSON.parse(String((init as RequestInit).body)),
+    );
+    expect(sentBodies[0].messages).toEqual([
+      { role: "user", content: "A much longer earlier question" },
+      { role: "assistant", content: "An earlier answer" },
+      { role: "user", content: "hi" },
+    ]);
+    expect(sentBodies[1].messages).toEqual([{ role: "user", content: "hi" }]);
+
+    expect(result.current.messages).toHaveLength(4);
+    expect(result.current.messages[0]).toEqual(previousMessages[0]);
+    expect(result.current.messages[1]).toEqual(previousMessages[1]);
+    expect(result.current.messages[2]).toMatchObject({ role: "user", content: "hi" });
+    expect(result.current.messages[3]).toMatchObject({ role: "assistant", content: "New answer" });
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]")).toHaveLength(4);
+  });
+
   it("clears messages when another tab removes the storage key", () => {
     window.localStorage.setItem(
       STORAGE_KEY,
