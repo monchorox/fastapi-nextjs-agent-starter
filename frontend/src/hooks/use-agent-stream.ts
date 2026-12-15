@@ -51,11 +51,13 @@ export function useAgentStream() {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const historyRevisionRef = useRef(0);
+  const lastPersistedValueRef = useRef<string | null>(null);
   const hasHydratedRef = useRef(false);
 
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
+      lastPersistedValueRef.current = raw;
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -75,12 +77,21 @@ export function useAgentStream() {
   useEffect(() => {
     if (!hasHydratedRef.current || isStreaming) return;
     try {
+      const currentStoredValue = window.localStorage.getItem(STORAGE_KEY);
+      // Another tab may have written a newer transcript before its storage event
+      // reaches this tab. Never overwrite that unobserved update with stale state.
+      if (currentStoredValue !== lastPersistedValueRef.current) return;
+
       const persistable = messages.filter((m) => m.content.length > 0);
-      if (persistable.length === 0) {
+      const nextStoredValue = persistable.length > 0 ? JSON.stringify(persistable) : null;
+      if (nextStoredValue === currentStoredValue) return;
+
+      if (nextStoredValue === null) {
         window.localStorage.removeItem(STORAGE_KEY);
       } else {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
+        window.localStorage.setItem(STORAGE_KEY, nextStoredValue);
       }
+      lastPersistedValueRef.current = nextStoredValue;
     } catch {
       // Ignore storage quota or access errors.
     }
@@ -89,6 +100,7 @@ export function useAgentStream() {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY) return;
+      lastPersistedValueRef.current = event.newValue;
       if (event.newValue === null) {
         historyRevisionRef.current += 1;
         abortRef.current?.abort();
@@ -128,6 +140,7 @@ export function useAgentStream() {
     setError(null);
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      lastPersistedValueRef.current = null;
     } catch {
       // Ignore storage access errors.
     }
