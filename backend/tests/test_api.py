@@ -105,7 +105,11 @@ async def test_get_config_mock_mode_and_security_headers() -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         res = await client.get("/api/config")
     assert res.status_code == 200
-    assert res.json() == {"mode": "mock", "model": "gpt-4o-mini"}
+    assert res.json() == {
+        "mode": "mock",
+        "model": "gpt-4o-mini",
+        "max_prompt_length": 8000,
+    }
     assert "llm_api_key" not in res.text
     assert res.headers["x-content-type-options"] == "nosniff"
     assert res.headers["x-frame-options"] == "DENY"
@@ -121,7 +125,7 @@ async def test_get_config_live_mode_hides_api_key() -> None:
         res = await client.get("/api/config")
     assert res.status_code == 200
     body = res.json()
-    assert body == {"mode": "live", "model": "gpt-4o"}
+    assert body == {"mode": "live", "model": "gpt-4o", "max_prompt_length": 8000}
     assert "llm_api_key" not in body
     assert secret_key not in res.text
 
@@ -562,6 +566,7 @@ async def test_chat_stream_rejects_prompt_above_configured_limit() -> None:
     assert response.json() == {
         "detail": "Prompt exceeds the maximum length of 5 characters."
     }
+    assert response.headers["x-max-prompt-length"] == "5"
 
 
 @pytest.mark.anyio
@@ -582,3 +587,4 @@ async def test_chat_stream_counts_all_user_messages_toward_prompt_limit() -> Non
         )
 
     assert response.status_code == 422
+    assert response.headers["x-max-prompt-length"] == "5"
