@@ -32,6 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+        expose_headers=["X-Max-Prompt-Length"],
     )
     app.add_middleware(
         RateLimitMiddleware,
@@ -172,10 +173,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
     @app.get("/api/config")
-    async def config() -> dict[str, str]:
+    async def config() -> dict[str, str | int]:
         return {
             "mode": "live" if runtime.llm_api_key else "mock",
             "model": runtime.llm_model,
+            "max_prompt_length": runtime.max_prompt_length,
         }
 
     @app.post("/api/chat/stream")
@@ -192,6 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "Prompt exceeds the maximum length of "
                     f"{runtime.max_prompt_length} characters."
                 ),
+                headers={"X-Max-Prompt-Length": str(runtime.max_prompt_length)},
             )
 
         return StreamingResponse(
