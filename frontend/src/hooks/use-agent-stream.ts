@@ -145,6 +145,7 @@ export function useAgentStream() {
       const controller = new AbortController();
       abortRef.current = controller;
 
+      let streamStarted = false;
       try {
         const res = await fetch(`${API_BASE}/api/chat/stream`, {
           method: "POST",
@@ -159,6 +160,7 @@ export function useAgentStream() {
           throw new Error(`Request failed (${res.status})`);
         }
 
+        streamStarted = true;
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -213,6 +215,11 @@ export function useAgentStream() {
           }
         }
       } catch (err) {
+        // A request rejected before streaming must not leave an empty assistant
+        // placeholder or a user turn that cannot be retried with a shorter prompt.
+        if (!streamStarted) {
+          setMessages(messages);
+        }
         if ((err as Error).name !== "AbortError") {
           setError(err instanceof Error ? err.message : "Streaming error");
         }
