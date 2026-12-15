@@ -530,3 +530,55 @@ async def test_health_does_not_call_upstream(
 
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+@pytest.mark.anyio
+async def test_chat_stream_accepts_prompt_at_configured_limit() -> None:
+    app = create_app(Settings(max_prompt_length=5))
+    transport = httpx.ASGITransport(app=app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/api/chat/stream",
+            json={"messages": [{"role": "user", "content": "12345"}]},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+
+
+@pytest.mark.anyio
+async def test_chat_stream_rejects_prompt_above_configured_limit() -> None:
+    app = create_app(Settings(max_prompt_length=5))
+    transport = httpx.ASGITransport(app=app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/api/chat/stream",
+            json={"messages": [{"role": "user", "content": "123456"}]},
+        )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "Prompt exceeds the maximum length of 5 characters."
+    }
+
+
+@pytest.mark.anyio
+async def test_chat_stream_counts_all_user_messages_toward_prompt_limit() -> None:
+    app = create_app(Settings(max_prompt_length=5))
+    transport = httpx.ASGITransport(app=app)
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/api/chat/stream",
+            json={
+                "messages": [
+                    {"role": "user", "content": "123"},
+                    {"role": "assistant", "content": "ignored"},
+                    {"role": "user", "content": "456"},
+                ]
+            },
+        )
+
+    assert response.status_code == 422
