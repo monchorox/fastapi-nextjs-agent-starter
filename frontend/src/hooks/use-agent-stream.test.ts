@@ -324,7 +324,7 @@ describe("useAgentStream", () => {
   });
 
 
-  it("preserves a newer cross-tab conversation when an in-flight request is rejected", async () => {
+  it("preserves a newer cross-tab conversation when its storage event arrives before rejection", async () => {
     const previousMessages = [
       { id: "old-user", role: "user", content: "Earlier question" },
       { id: "old-assistant", role: "assistant", content: "Earlier answer" },
@@ -374,6 +374,60 @@ describe("useAgentStream", () => {
     expect(accepted).toBe(false);
     expect(result.current.messages).toEqual(newerMessages);
     expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]")).toEqual(newerMessages);
+  });
+
+  it("does not clear a newer cross-tab write when its storage event is delayed", async () => {
+    const previousMessages = [
+      { id: "old-user", role: "user", content: "Earlier question" },
+      { id: "old-assistant", role: "assistant", content: "Earlier answer" },
+    ];
+    const newerMessages = [
+      { id: "new-user", role: "user", content: "Saved by another tab" },
+      { id: "new-assistant", role: "assistant", content: "Newer saved answer" },
+    ];
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(previousMessages));
+
+    let resolveFetch!: (response: Response) => void;
+    const pendingFetch = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn(() => pendingFetch));
+
+    const { result } = renderHook(() => useAgentStream());
+    await waitFor(() => {
+      expect(result.current.messages).toEqual(previousMessages);
+    });
+
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = result.current.send("A request that will be rejected");
+    });
+    await waitFor(() => {
+      expect(result.current.isStreaming).toBe(true);
+    });
+
+    const serializedNewerMessages = JSON.stringify(newerMessages);
+    // Another tab writes first; its storage event is intentionally delayed.
+    window.localStorage.setItem(STORAGE_KEY, serializedNewerMessages);
+
+    resolveFetch(new Response(null, { status: 422 }));
+    let accepted = true;
+    await act(async () => {
+      accepted = await sendPromise;
+    });
+
+    expect(accepted).toBe(false);
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]")).toEqual(newerMessages);
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: STORAGE_KEY,
+          newValue: serializedNewerMessages,
+        }),
+      );
+    });
+    expect(result.current.messages).toEqual(newerMessages);
   });
 
   it("clears messages when another tab removes the storage key", () => {
