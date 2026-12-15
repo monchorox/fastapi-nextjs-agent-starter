@@ -43,7 +43,7 @@ function recentHistoryWithinPromptLimit(history: ChatItem[], maxPromptLength: nu
     if (message.role === "user") {
       if (promptLength + message.content.length > maxPromptLength) {
         // Drop the old user turn and its assistant response together.
-        startIndex = index + 2;
+        startIndex = Math.min(index + 2, history.length - 1);
         break;
       }
       promptLength += message.content.length;
@@ -199,7 +199,11 @@ export function useAgentStream() {
 
         if (!res.ok && res.status === 422) {
           const maxPromptLength = Number(res.headers.get("X-Max-Prompt-Length"));
-          if (Number.isSafeInteger(maxPromptLength) && maxPromptLength > 0 && trimmed.length <= maxPromptLength) {
+          if (
+            Number.isSafeInteger(maxPromptLength) &&
+            maxPromptLength > 0 &&
+            trimmed.length <= maxPromptLength
+          ) {
             const recentHistory = recentHistoryWithinPromptLimit(nextHistory, maxPromptLength);
             if (recentHistory.length < nextHistory.length) {
               // Keep the full transcript in the UI/storage; send only a recent context window.
