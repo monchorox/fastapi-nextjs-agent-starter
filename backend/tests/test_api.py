@@ -560,6 +560,7 @@ async def test_chat_stream_rejects_prompt_above_configured_limit() -> None:
         response = await client.post(
             "/api/chat/stream",
             json={"messages": [{"role": "user", "content": "123456"}]},
+            headers={"Origin": "http://localhost:3000"},
         )
 
     assert response.status_code == 422
@@ -567,6 +568,7 @@ async def test_chat_stream_rejects_prompt_above_configured_limit() -> None:
         "detail": "Prompt exceeds the maximum length of 5 characters."
     }
     assert response.headers["x-max-prompt-length"] == "5"
+    assert response.headers["access-control-expose-headers"] == "X-Max-Prompt-Length"
 
 
 @pytest.mark.anyio
