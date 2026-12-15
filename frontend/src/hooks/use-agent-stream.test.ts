@@ -284,7 +284,29 @@ describe("useAgentStream", () => {
     });
   });
 
-  it("omits empty-content assistant placeholders from localStorage after a failed stream", async () => {
+  it("restores the previous conversation when a request is rejected before streaming", async () => {
+    const previousMessages = [
+      { id: "saved-user", role: "user", content: "Earlier question" },
+      { id: "saved-assistant", role: "assistant", content: "Earlier answer" },
+    ];
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(previousMessages));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 422 })));
+
+    const { result } = renderHook(() => useAgentStream());
+    await waitFor(() => {
+      expect(result.current.messages).toEqual(previousMessages);
+    });
+
+    await act(async () => {
+      await result.current.send("A prompt that was rejected");
+    });
+
+    expect(result.current.messages).toEqual(previousMessages);
+    expect(result.current.error).toBe("Request failed (422)");
+    expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]")).toEqual(previousMessages);
+  });
+
+  it("does not persist an optimistic user turn when the initial request fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 500 })));
 
     const { result } = renderHook(() => useAgentStream());
@@ -293,9 +315,8 @@ describe("useAgentStream", () => {
       await result.current.send("Will fail");
     });
 
-    const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
-    expect(stored).toHaveLength(1);
-    expect(stored[0]).toMatchObject({ role: "user", content: "Will fail" });
+    expect(result.current.messages).toEqual([]);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
   it("clears messages when another tab removes the storage key", () => {
