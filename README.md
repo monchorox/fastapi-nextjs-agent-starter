@@ -24,6 +24,55 @@ flowchart LR
   Agent -- "LLM_API_KEY set" --> LLM["OpenAI-compatible /chat/completions"]
 ```
 
+The sequence below shows the request path, the mock/live provider branch, and how server-sent events reach the browser.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User
+  participant UI as Next.js UI
+  participant Hook as useAgentStream
+  participant MW as FastAPI middleware
+  participant API as POST /api/chat/stream
+  participant Agent as stream_agent_response
+  participant Mock as Mock agent
+  participant LLM as OpenAI-compatible provider
+
+  User->>UI: Submit a prompt
+  UI->>Hook: send(prompt)
+  Hook->>MW: POST messages as JSON
+  MW->>API: Apply middleware and dispatch request
+  API->>API: Validate request and MAX_PROMPT_LENGTH
+
+  alt Prompt exceeds configured limit
+    API-->>MW: HTTP 422 with validation detail
+    MW-->>Hook: HTTP 422 response
+    Hook->>UI: Restore prior transcript and show error
+    UI-->>User: Display validation message
+  else Prompt is accepted
+    API-->>MW: StreamingResponse (text/event-stream)
+    MW-->>Hook: HTTP 200 SSE stream
+    API->>Agent: stream_agent_response(request, settings)
+
+    alt LLM_API_KEY is not configured
+      Agent->>Mock: stream_mock_agent(prompt)
+      Mock-->>Agent: tool_call, tool_result, token, done(mock)
+    else LLM_API_KEY is configured
+      Agent->>LLM: POST /chat/completions (stream=true)
+      LLM-->>Agent: Provider SSE data chunks
+      Agent-->>Agent: Convert content chunks to token events
+      Agent-->>Agent: Emit done(live) or an error event
+    end
+
+    Agent-->>API: Yield typed SSE events
+    API-->>MW: Stream event frames
+    MW-->>Hook: Forward SSE stream
+    Hook->>Hook: Parse frames and update messages/tool traces
+    Hook-->>UI: Updated chat state
+    UI-->>User: Render streamed response
+  end
+```
+
 ## Quick Start
 
 ### 1. Backend (FastAPI + uv)
