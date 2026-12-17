@@ -42,12 +42,12 @@ sequenceDiagram
   UI->>Hook: send(prompt)
   Hook->>MW: POST messages as JSON
   MW->>API: Apply middleware and dispatch request
-  API->>API: Validate request and MAX_PROMPT_LENGTH
+  API->>API: Validate messages (1–16,000 chars) and optional system_prompt (max 10,000 chars)
 
-  alt Prompt exceeds configured limit
+  alt Request fails Pydantic validation
     API-->>MW: HTTP 422 with validation detail
     MW-->>Hook: HTTP 422 response
-    Hook->>UI: Restore prior transcript and show error
+    Hook->>UI: Set error state; keep submitted transcript entries
     UI-->>User: Display validation message
   else Prompt is accepted
     API-->>MW: StreamingResponse (text/event-stream)
