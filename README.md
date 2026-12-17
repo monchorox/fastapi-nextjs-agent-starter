@@ -42,34 +42,37 @@ sequenceDiagram
   UI->>Hook: send(prompt)
   Hook->>MW: POST messages as JSON
   MW->>API: Apply middleware and dispatch request
-  API->>API: Validate messages (1–16,000 chars) and optional system_prompt (max 10,000 chars)
+  API->>API: Validate each message (1–16,000 chars) and optional system_prompt (max 10,000 chars)
 
   alt Request fails Pydantic validation
-    API-->>MW: HTTP 422 with validation detail
+    API-->>MW: HTTP 422 validation response
     MW-->>Hook: HTTP 422 response
-    Hook->>UI: Set error state; keep submitted transcript entries
-    UI-->>User: Display validation message
-  else Prompt is accepted
+    Hook->>Hook: Set error to "Request failed (422)"
+    Note over Hook,UI: Submitted user message and empty assistant placeholder remain in the transcript
+    Hook-->>UI: Expose error state
+    UI-->>User: Display "Request failed (422)"
+  else Request is accepted
     API-->>MW: StreamingResponse (text/event-stream)
     MW-->>Hook: HTTP 200 SSE stream
     API->>Agent: stream_agent_response(request, settings)
 
     alt LLM_API_KEY is not configured
       Agent->>Mock: stream_mock_agent(prompt)
-      Mock-->>Agent: tool_call, tool_result, token, done(mock)
+      Mock-->>Agent: tool_call, tool_result, token events, then done(mock)
     else LLM_API_KEY is configured
       Agent->>LLM: POST /chat/completions (stream=true)
       LLM-->>Agent: Provider SSE data chunks
-      Agent-->>Agent: Convert content chunks to token events
-      Agent-->>Agent: Emit done(live) or an error event
+      Agent-->>Agent: Convert content chunks to token events, then done(live) or error
     end
 
-    Agent-->>API: Yield typed SSE events
-    API-->>MW: Stream event frames
-    MW-->>Hook: Forward SSE stream
-    Hook->>Hook: Parse frames and update messages/tool traces
-    Hook-->>UI: Updated chat state
-    UI-->>User: Render streamed response
+    loop For each event yielded before the stream closes
+      Agent-->>API: Yield typed SSE event
+      API-->>MW: Stream event frame
+      MW-->>Hook: Forward SSE frame
+      Hook->>Hook: Parse token, tool_call, tool_result, or error
+      Hook-->>UI: Update message, tool trace, or error state
+      UI-->>User: Render the latest chat state
+    end
   end
 ```
 
