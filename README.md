@@ -58,20 +58,31 @@ sequenceDiagram
 
     alt LLM_API_KEY is not configured
       Agent->>Mock: stream_mock_agent(prompt)
-      Mock-->>Agent: tool_call, tool_result, token events, then done(mock)
+      loop For each mock tool_call, tool_result, or token event
+        Mock-->>Agent: Yield next SSE event
+        Agent-->>API: Forward typed event
+        API-->>MW: Stream event frame
+        MW-->>Hook: Forward SSE frame
+        Hook->>Hook: Parse event
+        Hook-->>UI: Update message or tool trace
+        UI-->>User: Render the latest chat state
+      end
+      Mock-->>Agent: Yield done(mock)
+      Agent-->>API: Forward completion event
     else LLM_API_KEY is configured
       Agent->>LLM: POST /chat/completions (stream=true)
-      LLM-->>Agent: Provider SSE data chunks
-      Agent-->>Agent: Convert content chunks to token events, then done(live) or error
-    end
-
-    loop For each event yielded before the stream closes
-      Agent-->>API: Yield typed SSE event
-      API-->>MW: Stream event frame
-      MW-->>Hook: Forward SSE frame
-      Hook->>Hook: Parse token, tool_call, tool_result, or error
-      Hook-->>UI: Update message, tool trace, or error state
-      UI-->>User: Render the latest chat state
+      loop For each provider data chunk
+        LLM-->>Agent: SSE data chunk
+        Agent->>Agent: Convert content to token event
+        Agent-->>API: Yield typed SSE event
+        API-->>MW: Stream event frame
+        MW-->>Hook: Forward SSE frame
+        Hook->>Hook: Parse token event
+        Hook-->>UI: Append assistant text
+        UI-->>User: Render incremental response
+      end
+      LLM-->>Agent: [DONE]
+      Agent-->>API: Yield done(live)
     end
   end
 ```
