@@ -168,9 +168,10 @@ async def stream_agent_response(
 ) -> AsyncIterator[str]:
     """Route to a live OpenAI-compatible provider when LLM_API_KEY is set, else mock.
 
-    StreamingResponse cancels this generator when the client disconnects. Propagate
-    that cancellation and explicitly close the source iterator so HTTPX exits its
-    response context and stops upstream token generation promptly.
+    Starlette may leave the response body iterator suspended when a client
+    disconnects during an ASGI send. ClosingStreamingResponse closes this
+    generator at the response layer; once closed, this finally block closes
+    the provider iterator so HTTPX exits its response context promptly.
     """
     if not settings.llm_api_key:
         last_user = next(
