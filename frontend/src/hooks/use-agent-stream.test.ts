@@ -227,6 +227,71 @@ describe("useAgentStream", () => {
     expect(result.current.isStreaming).toBe(false);
   });
 
+  it("does not let an aborted request clear a newer stream controller", async () => {
+    let rejectFirst: ((reason?: unknown) => void) | undefined;
+    let firstSignal: AbortSignal | undefined;
+    let secondSignal: AbortSignal | undefined;
+    let secondStreamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+
+    const pendingSecondStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        secondStreamController = controller;
+      },
+    });
+
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        firstSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      })
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        secondSignal = init?.signal ?? undefined;
+        return Promise.resolve(new Response(pendingSecondStream, { status: 200 }));
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useAgentStream());
+
+    let firstSend!: Promise<void>;
+    act(() => {
+      firstSend = result.current.send("first request");
+    });
+    await waitFor(() => expect(firstSignal).toBeDefined());
+
+    act(() => {
+      result.current.stop();
+    });
+    expect(firstSignal?.aborted).toBe(true);
+
+    let secondSend!: Promise<void>;
+    act(() => {
+      secondSend = result.current.send("second request");
+    });
+    await waitFor(() => {
+      expect(result.current.isStreaming).toBe(true);
+      expect(secondSignal).toBeDefined();
+    });
+
+    await act(async () => {
+      rejectFirst?.(new DOMException("Aborted", "AbortError"));
+      await firstSend;
+    });
+
+    expect(result.current.isStreaming).toBe(true);
+    expect(secondSignal?.aborted).toBe(false);
+
+    act(() => {
+      result.current.stop();
+      secondStreamController?.close();
+    });
+    await act(async () => {
+      await secondSend;
+    });
+  });
+
   it("hydrates valid persisted messages from localStorage and ignores malformed entries", () => {
     window.localStorage.setItem(
       STORAGE_KEY,
