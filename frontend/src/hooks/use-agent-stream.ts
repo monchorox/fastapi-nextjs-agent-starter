@@ -39,6 +39,7 @@ export function useAgentStream() {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const hasHydratedRef = useRef(false);
+  const messagesRef = useRef<ChatItem[]>([]);
 
   useEffect(() => {
     try {
@@ -58,6 +59,10 @@ export function useAgentStream() {
       hasHydratedRef.current = true;
     }
   }, []);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     if (!hasHydratedRef.current || isStreaming) return;
@@ -125,7 +130,7 @@ export function useAgentStream() {
       setError(null);
       const userMsg: ChatItem = { id: crypto.randomUUID(), role: "user", content: trimmed };
       const assistantId = crypto.randomUUID();
-      const nextHistory = [...messages, userMsg];
+      const nextHistory = [...messagesRef.current, userMsg];
 
       setMessages([...nextHistory, { id: assistantId, role: "assistant", content: "", tools: [] }]);
       setIsStreaming(true);
@@ -221,7 +226,7 @@ export function useAgentStream() {
         setIsStreaming(false);
       }
     },
-    [isStreaming, messages],
+    [isStreaming],
   );
 
   return { messages, isStreaming, error, send, stop, clear };
