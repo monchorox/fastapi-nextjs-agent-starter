@@ -21,6 +21,18 @@ from .streaming import ChatStreamRequest, stream_agent_response
 READINESS_TIMEOUT_SECONDS = 2.0
 
 
+class ClosingStreamingResponse(StreamingResponse):
+    """Close the body iterator when response sending exits, including disconnects."""
+
+    async def stream_response(self, send) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            close = getattr(self.body_iterator, "aclose", None)
+            if close is not None:
+                await close()
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     runtime = settings or Settings()
     app = FastAPI(title=runtime.app_name, version=runtime.app_version)
@@ -180,7 +192,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/chat/stream")
     async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse:
-        return StreamingResponse(
+        return ClosingStreamingResponse(
             stream_agent_response(payload, runtime),
             media_type="text/event-stream",
             headers={
