@@ -530,3 +530,70 @@ async def test_health_does_not_call_upstream(
 
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+
+@pytest.mark.anyio
+async def test_cancelled_live_stream_closes_upstream_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Client cancellation must close the HTTPX response instead of leaving generation running."""
+    import asyncio
+
+    from app import streaming
+
+    upstream_waiting = asyncio.Event()
+    upstream_closed = asyncio.Event()
+
+    class MockResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            upstream_closed.set()
+            return None
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"first token"}}]}'
+            upstream_waiting.set()
+            await asyncio.Event().wait()
+
+    class MockClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, method, url, **kwargs):
+            assert method == "POST"
+            assert url == "https://provider.example/v1/chat/completions"
+            return MockResponse()
+
+    monkeypatch.setattr(streaming.httpx, "AsyncClient", MockClient)
+
+    payload = ChatStreamRequest(
+        messages=[ChatMessage(role="user", content="hello")],
+    )
+    settings = Settings(
+        llm_api_key="test-key",
+        llm_base_url="https://provider.example/v1",
+    )
+
+    async def consume_stream():
+        async for _ in streaming.stream_agent_response(payload, settings):
+            pass
+
+    task = asyncio.create_task(consume_stream())
+    await asyncio.wait_for(upstream_waiting.wait(), timeout=1)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert upstream_closed.is_set()
