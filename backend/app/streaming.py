@@ -166,24 +166,33 @@ async def stream_agent_response(
     request: ChatStreamRequest,
     settings: Settings,
 ) -> AsyncIterator[str]:
-    """Route to a live OpenAI-compatible provider when LLM_API_KEY is set, else mock."""
+    """Route to a live OpenAI-compatible provider when LLM_API_KEY is set, else mock.
+
+    StreamingResponse cancels this generator when the client disconnects. Propagate
+    that cancellation and explicitly close the source iterator so HTTPX exits its
+    response context and stops upstream token generation promptly.
+    """
     if not settings.llm_api_key:
         last_user = next(
             (m.content for m in reversed(request.messages) if m.role == "user"),
             request.messages[-1].content,
         )
-        async for chunk in stream_mock_agent(last_user, request.system_prompt):
-            yield chunk
-        return
-
-    try:
-        async for chunk in stream_openai_compatible(
+        source = stream_mock_agent(last_user, request.system_prompt)
+    else:
+        source = stream_openai_compatible(
             request.messages,
             settings,
             request.model,
             request.system_prompt,
-        ):
+        )
+
+    try:
+        async for chunk in source:
             yield chunk
+    except asyncio.CancelledError:
+        # A disconnected client is not a provider error; preserve ASGI cancellation.
+        raise
     except httpx.HTTPError as exc:
-        yield format_sse("error", {"message": f"Provider request failed: {exc}"}
-    )
+        yield format_sse("error", {"message": f"Provider request failed: {exc}"})
+    finally:
+        await source.aclose()
