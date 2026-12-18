@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { feedSSEBuffer, type ChatItem, type ToolTrace } from "@/lib/sse";
 
 // Re-exported for existing callers; the parser lives in lib/sse.ts.
@@ -60,7 +60,7 @@ export function useAgentStream() {
     }
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
 
