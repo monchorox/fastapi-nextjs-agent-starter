@@ -596,3 +596,28 @@ async def test_cancelled_live_stream_closes_upstream_response(
         await task
 
     assert upstream_closed.is_set()
+
+@pytest.mark.anyio
+async def test_stream_response_closes_body_iterator_when_send_is_cancelled() -> None:
+    import asyncio
+
+    from app.main import ClosingStreamingResponse
+
+    body_closed = asyncio.Event()
+
+    async def body():
+        try:
+            yield "event: token\\ndata: {\\"text\\":\\"hello\\"}\\n\\n"
+        finally:
+            body_closed.set()
+
+    response = ClosingStreamingResponse(body(), media_type="text/event-stream")
+
+    async def cancel_on_body(message):
+        if message["type"] == "http.response.body":
+            raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await response.stream_response(cancel_on_body)
+
+    assert body_closed.is_set()
