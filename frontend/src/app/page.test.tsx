@@ -11,13 +11,14 @@ vi.mock("@/hooks/use-agent-stream", () => ({
 
 const mockedUseAgentStream = vi.mocked(useAgentStream);
 const writeText = vi.fn<() => Promise<void>>();
+const mockedSend = vi.fn().mockResolvedValue(undefined);
 
 function mockMessages(messages: ChatItem[], isStreaming = false) {
   mockedUseAgentStream.mockReturnValue({
     messages,
     isStreaming,
     error: null,
-    send: vi.fn().mockResolvedValue(undefined),
+    send: mockedSend,
     stop: vi.fn(),
     clear: vi.fn(),
   });
@@ -77,5 +78,93 @@ describe("assistant message copy button", () => {
     render(createElement(HomePage));
 
     expect(screen.queryByRole("button", { name: "Copy assistant message" })).toBeNull();
+  });
+});
+
+describe("chat composer", () => {
+  beforeEach(() => {
+    mockedSend.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the keyboard hint", () => {
+    mockMessages([]);
+    render(createElement(HomePage));
+
+    expect(
+      screen.getByText("Enter to send · Shift+Enter for newline"),
+    ).toBeTruthy();
+  });
+
+  it("shows and updates the character counter", () => {
+    mockMessages([]);
+    render(createElement(HomePage));
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+
+    expect(screen.queryByText("0 characters")).toBeNull();
+
+    fireEvent.change(textarea, { target: { value: "Hello" } });
+    expect(screen.getByText("5 characters")).toBeTruthy();
+
+    fireEvent.change(textarea, { target: { value: "Hello!" } });
+    expect(screen.getByText("6 characters")).toBeTruthy();
+  });
+
+  it("submits when Enter is pressed", () => {
+    mockMessages([]);
+    render(createElement(HomePage));
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "Hello agent" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+
+    expect(mockedSend).toHaveBeenCalledWith("Hello agent");
+    expect((textarea as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("does not submit when Shift+Enter is pressed", () => {
+    mockMessages([]);
+    render(createElement(HomePage));
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "Hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: true });
+
+    expect(mockedSend).not.toHaveBeenCalled();
+  });
+
+  it("does not submit whitespace-only messages", () => {
+    mockMessages([]);
+    render(createElement(HomePage));
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(textarea, { target: { value: "   " } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+
+    expect(mockedSend).not.toHaveBeenCalled();
+  });
+
+  it("does not submit when Enter is pressed during IME composition", () => {
+    mockMessages([]);
+    render(createElement(HomePage));
+
+    const textarea = screen.getByRole("textbox", { name: "Message" });
+
+    fireEvent.change(textarea, {
+      target: { value: "Japanese text" },
+    });
+
+    fireEvent.keyDown(textarea, {
+      key: "Enter",
+      isComposing: true,
+    });
+
+    expect(mockedSend).not.toHaveBeenCalled();
+    expect((textarea as HTMLTextAreaElement).value).toBe("Japanese text");
   });
 });

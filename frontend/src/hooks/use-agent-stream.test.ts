@@ -110,6 +110,35 @@ describe("useAgentStream", () => {
     });
   });
 
+  it("drops a submission rejected with 422 and shows the server detail", async () => {
+    const ok = createSSEStream(['event: token\ndata: {"text":"first"}\n\n', 'event: done\ndata: {}\n\n']);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(ok, { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "Prompt is too long: the maximum is 5 characters (MAX_PROMPT_LENGTH)." }), {
+          status: 422,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { result } = renderHook(() => useAgentStream());
+
+    await act(async () => {
+      await result.current.send("hello");
+    });
+    await act(async () => {
+      await result.current.send("way too long");
+    });
+
+    expect(result.current.error).toBe("Prompt is too long: the maximum is 5 characters (MAX_PROMPT_LENGTH).");
+    expect(result.current.isStreaming).toBe(false);
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages[0]).toMatchObject({ role: "user", content: "hello" });
+    expect(result.current.messages[1]).toMatchObject({ role: "assistant", content: "first" });
+  });
+
   it("sets error when an SSE error event is received", async () => {
     const stream = createSSEStream(['event: error\ndata: {"message":"upstream failed"}\n\n']);
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream, { status: 200 })));

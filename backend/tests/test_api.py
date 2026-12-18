@@ -148,6 +148,71 @@ def test_system_prompt_max_length_validation() -> None:
         )
 
 
+@pytest.mark.anyio
+async def test_chat_stream_accepts_prompt_at_max_length() -> None:
+    app = create_app(Settings(max_prompt_length=50))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post(
+            "/api/chat/stream",
+            json={"messages": [{"role": "user", "content": "x" * 50}]},
+        )
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/event-stream")
+
+
+@pytest.mark.anyio
+async def test_chat_stream_rejects_prompt_over_max_length() -> None:
+    app = create_app(Settings(max_prompt_length=50))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post(
+            "/api/chat/stream",
+            json={
+                "messages": [
+                    {"role": "user", "content": "short"},
+                    {"role": "assistant", "content": "ok"},
+                    {"role": "user", "content": "x" * 51},
+                ]
+            },
+        )
+    assert res.status_code == 422
+    assert "MAX_PROMPT_LENGTH" in res.json()["detail"]
+    assert res.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.anyio
+async def test_chat_stream_allows_long_earlier_turns_in_history() -> None:
+    app = create_app(Settings(max_prompt_length=50))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post(
+            "/api/chat/stream",
+            json={
+                "messages": [
+                    {"role": "user", "content": "x" * 51},
+                    {"role": "assistant", "content": "ok"},
+                    {"role": "user", "content": "short"},
+                ]
+            },
+        )
+    assert res.status_code == 200
+
+
+@pytest.mark.parametrize("value", ["0", "16001"])
+def test_max_prompt_length_rejects_out_of_range_values(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("MAX_PROMPT_LENGTH", value)
+    with pytest.raises(ValueError):
+        Settings()
+
+
+def test_max_prompt_length_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAX_PROMPT_LENGTH", "1234")
+    assert Settings().max_prompt_length == 1234
+
+
 
 @pytest.mark.anyio
 async def test_chat_stream_mentions_system_prompt() -> None:

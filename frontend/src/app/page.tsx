@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useAgentStream } from "@/hooks/use-agent-stream";
 
 export default function HomePage() {
@@ -36,6 +36,17 @@ export default function HomePage() {
     if (!input.trim()) return;
     void send(input);
     setInput("");
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) {
+      return;
+    }
+
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
+    }
   };
 
   const onClear = () => {
@@ -92,12 +103,23 @@ export default function HomePage() {
       {error && <p className="error">{error}</p>}
 
       <form onSubmit={onSubmit}>
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask the agent anything..."
-          disabled={isStreaming}
-        />
+        <div className="composer">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="Ask the agent anything..."
+            disabled={isStreaming}
+            rows={1}
+            aria-label="Message"
+          />
+          <div className="composer-footer">
+            <span>Enter to send · Shift+Enter for newline</span>
+            {input.length > 0 && (
+              <span aria-live="polite">{input.length} characters</span>
+            )}
+          </div>
+        </div>
         {isStreaming ? (
           <button type="button" className="stop" onClick={stop}>
             Stop

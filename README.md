@@ -24,6 +24,77 @@ flowchart LR
   Agent -- "LLM_API_KEY set" --> LLM["OpenAI-compatible /chat/completions"]
 ```
 
+The sequence below shows request validation, provider selection, and how SSE events update the browser.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User
+  participant UI as Next.js UI
+  participant Hook as useAgentStream
+  participant MW as FastAPI middleware
+  participant API as POST /api/chat/stream
+  participant Agent as stream_agent_response
+  participant Mock as Mock agent
+  participant LLM as OpenAI-compatible provider
+
+  User->>UI: Submit a prompt
+  UI->>Hook: send(prompt)
+  Hook->>MW: POST messages as JSON
+  MW->>API: Apply middleware and dispatch request
+  API->>API: Validate message content (1–16,000 chars each) and system_prompt (max 10,000 chars)
+  API->>API: Check latest user prompt against configured MAX_PROMPT_LENGTH
+
+  alt Request is rejected (HTTP 422)
+    API-->>MW: Validation or prompt-length error
+    MW-->>Hook: HTTP 422 response
+    Hook->>Hook: Restore prior messages and set error from response detail
+    Note over Hook,UI: Submitted message and empty assistant placeholder are removed
+    Hook-->>UI: Expose validation error
+    UI-->>User: Display server detail or Request failed (422)
+  else Request is accepted
+    API-->>MW: StreamingResponse (text/event-stream)
+    MW-->>Hook: HTTP 200 SSE stream
+    API->>Agent: stream_agent_response(request, settings)
+
+    alt LLM_API_KEY is not configured
+      Agent->>Mock: stream_mock_agent(prompt)
+      loop For each tool_call, tool_result, or token event
+        Mock-->>Agent: Yield typed SSE event
+        Agent-->>API: Forward event
+        API-->>MW: Stream event frame
+        MW-->>Hook: Forward SSE frame
+        Hook->>Hook: Parse event
+        alt tool_call
+          Hook->>Hook: Add running tool trace
+        else tool_result
+          Hook->>Hook: Mark matching tool trace done
+        else token
+          Hook->>Hook: Append assistant text
+        end
+        Hook-->>UI: Publish updated messages
+        UI-->>User: Render message or tool trace
+      end
+      Mock-->>Agent: Yield done(mock)
+      Agent-->>API: Forward completion event
+    else LLM_API_KEY is configured
+      Agent->>LLM: POST /chat/completions (stream=true)
+      loop For each provider content chunk
+        LLM-->>Agent: SSE data chunk
+        Agent->>Agent: Convert content to token event
+        Agent-->>API: Yield typed SSE event
+        API-->>MW: Stream event frame
+        MW-->>Hook: Forward SSE frame
+        Hook->>Hook: Append assistant text
+        Hook-->>UI: Publish updated messages
+        UI-->>User: Render incremental response
+      end
+      LLM-->>Agent: [DONE]
+      Agent-->>API: Yield done(live)
+    end
+  end
+```
+
 ## Quick Start
 
 ### 1. Backend (FastAPI + uv)
@@ -72,6 +143,7 @@ Copy `.env.example` to `.env`:
 | `LLM_MODEL` | `gpt-4o-mini` | Model ID sent to the provider |
 | `RATE_LIMIT_REQUESTS` | `60` | Max requests per IP per window |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding window duration in seconds |
+| `MAX_PROMPT_LENGTH` | `8000` | Longest new user message (characters, 1–16000) `/api/chat/stream` accepts; longer ones get HTTP 422 |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Backend base URL used by Next.js |
 
 ## Local Ollama Setup

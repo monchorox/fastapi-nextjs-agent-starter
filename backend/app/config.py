@@ -1,5 +1,6 @@
 """Runtime configuration loaded from environment variables."""
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +12,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:3000"]
     rate_limit_requests: int = 60
     rate_limit_window_seconds: int = 60
+    # Capped at ChatMessage.content max_length (16_000): larger values could never be reached.
+    max_prompt_length: int = Field(default=8000, ge=1, le=16_000)
 
     # Optional OpenAI-compatible provider (OpenAI, OpenRouter, Ollama, vLLM, Gemini OpenAI compat)
     llm_api_key: str = ""
