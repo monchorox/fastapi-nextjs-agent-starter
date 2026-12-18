@@ -111,8 +111,8 @@ describe("useAgentStream", () => {
   });
 
   it("drops a submission rejected with 422 from state, storage, and later request history", async () => {
-    const ok = createSSEStream(['event: token\\ndata: {"text":"first"}\\n\\n', 'event: done\\ndata: {}\\n\\n']);
-    const nextOk = createSSEStream(['event: token\\ndata: {"text":"second"}\\n\\n', 'event: done\\ndata: {}\\n\\n']);
+    const ok = createSSEStream(['event: token\ndata: {"text":"first"}\n\n', 'event: done\ndata: {}\n\n']);
+    const nextOk = createSSEStream(['event: token\ndata: {"text":"second"}\n\n', 'event: done\ndata: {}\n\n']);
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(ok, { status: 200 }))
