@@ -110,8 +110,9 @@ describe("useAgentStream", () => {
     });
   });
 
-  it("drops a submission rejected with 422 and shows the server detail", async () => {
-    const ok = createSSEStream(['event: token\ndata: {"text":"first"}\n\n', 'event: done\ndata: {}\n\n']);
+  it("drops a submission rejected with 422 from state, storage, and later request history", async () => {
+    const ok = createSSEStream(['event: token\\ndata: {"text":"first"}\\n\\n', 'event: done\\ndata: {}\\n\\n']);
+    const nextOk = createSSEStream(['event: token\\ndata: {"text":"second"}\\n\\n', 'event: done\\ndata: {}\\n\\n']);
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(ok, { status: 200 }))
@@ -120,7 +121,8 @@ describe("useAgentStream", () => {
           status: 422,
           headers: { "Content-Type": "application/json" },
         }),
-      );
+      )
+      .mockResolvedValueOnce(new Response(nextOk, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const { result } = renderHook(() => useAgentStream());
@@ -137,6 +139,21 @@ describe("useAgentStream", () => {
     expect(result.current.messages).toHaveLength(2);
     expect(result.current.messages[0]).toMatchObject({ role: "user", content: "hello" });
     expect(result.current.messages[1]).toMatchObject({ role: "assistant", content: "first" });
+
+    const storedAfterRejection = window.localStorage.getItem(STORAGE_KEY) ?? "";
+    expect(storedAfterRejection).not.toContain("way too long");
+
+    await act(async () => {
+      await result.current.send("ok");
+    });
+
+    const laterRequest = JSON.parse(fetchMock.mock.calls[2][1].body as string);
+    expect(laterRequest.messages).toEqual([
+      { role: "user", content: "hello" },
+      { role: "assistant", content: "first" },
+      { role: "user", content: "ok" },
+    ]);
+    expect(JSON.stringify(laterRequest.messages)).not.toContain("way too long");
   });
 
   it("sets error when an SSE error event is received", async () => {
