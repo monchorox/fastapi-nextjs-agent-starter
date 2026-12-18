@@ -672,7 +672,7 @@ async def test_stream_response_closes_body_iterator_when_send_is_cancelled() -> 
 
     async def body():
         try:
-            yield "event: token\\ndata: {\\"text\\":\\"hello\\"}\\n\\n"
+            yield 'event: token\ndata: {"text":"hello"}\n\n'
         finally:
             body_closed.set()
 
