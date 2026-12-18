@@ -211,7 +211,7 @@ async def test_system_prompt_prepended_without_mutation(
             return self
 
         async def __aexit__(self, *args):
-            return None
+            pass
 
         def stream(self, method, url, **kwargs):
             captured.update(kwargs["json"])
@@ -553,7 +553,6 @@ async def test_cancelled_live_stream_closes_upstream_response(
 
         async def __aexit__(self, *args):
             upstream_closed.set()
-            return None
 
         async def aiter_lines(self):
             yield 'data: {"choices":[{"delta":{"content":"first token"}}]}'
