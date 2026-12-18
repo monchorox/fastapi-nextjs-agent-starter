@@ -146,7 +146,9 @@ export function useAgentStream() {
         if (res.status === 422) {
           // Rejected before streaming (e.g. prompt over MAX_PROMPT_LENGTH): drop the submission
           // and its empty placeholder so later sends are not blocked, and show the server's reason.
-          setMessages(messages);
+          setMessages((current) =>
+            current.filter((message) => message.id !== userMsg.id && message.id !== assistantId),
+          );
           let detail = "";
           try {
             const body: unknown = await res.json();
