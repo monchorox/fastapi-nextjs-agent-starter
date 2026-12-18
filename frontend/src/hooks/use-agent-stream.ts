@@ -222,8 +222,12 @@ export function useAgentStream() {
           setError(err instanceof Error ? err.message : "Streaming error");
         }
       } finally {
-        abortRef.current = null;
-        setIsStreaming(false);
+        // A stopped request may finish after a newer send has installed its controller.
+        // Only the request that still owns the ref may clear it or end streaming state.
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setIsStreaming(false);
+        }
       }
     },
     [isStreaming],
