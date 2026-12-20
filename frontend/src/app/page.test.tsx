@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatItem } from "@/lib/sse";
+import { exportAsJson, exportAsMarkdown, exportFileName } from "@/lib/export";
 import { useAgentStream } from "@/hooks/use-agent-stream";
 import HomePage from "./page";
 
@@ -166,5 +167,88 @@ describe("chat composer", () => {
 
     expect(mockedSend).not.toHaveBeenCalled();
     expect((textarea as HTMLTextAreaElement).value).toBe("Japanese text");
+  });
+});
+
+describe("conversation export", () => {
+  const conversation: ChatItem[] = [
+    { id: "u1", role: "user", content: "What is 2+2?" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "It is **4**.",
+      tools: [{ id: "t1", name: "calc", status: "done", output: "line 1\nline 2" }],
+    },
+    { id: "a2", role: "assistant", content: "", tools: [] },
+  ];
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("formats Markdown with roles, quoted tool output and no empty replies", () => {
+    expect(exportAsMarkdown(conversation)).toBe(
+      "# Agent chat\n\n## User\n\nWhat is 2+2?\n\n" +
+        "## Assistant\n\n> Tool calc: line 1\n> line 2\n\nIt is **4**.\n",
+    );
+  });
+
+  it("formats JSON without internal message ids or empty replies", () => {
+    expect(JSON.parse(exportAsJson(conversation))).toEqual([
+      { role: "user", content: "What is 2+2?" },
+      {
+        role: "assistant",
+        content: "It is **4**.",
+        tools: [{ id: "t1", name: "calc", status: "done", output: "line 1\nline 2" }],
+      },
+    ]);
+  });
+
+  it("pads the date in the file name", () => {
+    expect(exportFileName("md", new Date(2026, 0, 5))).toBe("agent-chat-2026-01-05.md");
+    expect(exportFileName("json", new Date(2026, 11, 31))).toBe("agent-chat-2026-12-31.json");
+  });
+
+  it.each([
+    ["Export Markdown", "md", exportAsMarkdown(conversation)],
+    ["Export JSON", "json", exportAsJson(conversation)],
+  ])("%s downloads the conversation", async (name, extension, expected) => {
+    const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:chat");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    let download = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.href).toBe("blob:chat");
+      download = this.download;
+    });
+    mockMessages(conversation);
+    render(createElement(HomePage));
+
+    fireEvent.click(screen.getByRole("button", { name }));
+
+    expect(download).toMatch(new RegExp(`^agent-chat-\\d{4}-\\d{2}-\\d{2}\\.${extension}$`));
+    const blob = createObjectURL.mock.calls[0]![0];
+    const text = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsText(blob);
+    });
+    expect(text).toBe(expected);
+    await vi.waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith("blob:chat"));
+  });
+
+  it.each([
+    ["the conversation is empty", [], false],
+    ["only an empty reply exists", [conversation[2]!], false],
+    ["a reply is streaming", conversation, true],
+  ])("disables export when %s", (_case, messages, isStreaming) => {
+    mockMessages(messages, isStreaming);
+    render(createElement(HomePage));
+
+    for (const name of ["Export Markdown", "Export JSON"]) {
+      expect(screen.getByRole("button", { name })).toHaveProperty("disabled", true);
+    }
   });
 });

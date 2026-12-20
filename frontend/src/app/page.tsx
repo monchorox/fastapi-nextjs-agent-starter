@@ -2,6 +2,13 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useAgentStream } from "@/hooks/use-agent-stream";
+import {
+  exportableMessages,
+  exportAsJson,
+  exportAsMarkdown,
+  exportFileName,
+  type ExportFormat,
+} from "@/lib/export";
 
 export default function HomePage() {
   const [input, setInput] = useState("");
@@ -54,6 +61,22 @@ export default function HomePage() {
     setInput("");
   };
 
+  const onExport = (format: ExportFormat) => {
+    const isMarkdown = format === "md";
+    const blob = new Blob([isMarkdown ? exportAsMarkdown(messages) : exportAsJson(messages)], {
+      type: isMarkdown ? "text/markdown;charset=utf-8" : "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = exportFileName(format, new Date());
+    link.click();
+    // Revoke after the click has been handled; some browsers cancel the download otherwise.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
+  const exportDisabled = isStreaming || exportableMessages(messages).length === 0;
+
   return (
     <main>
       <header>
@@ -61,6 +84,14 @@ export default function HomePage() {
         <p style={{ margin: "4px 0 0", color: "var(--muted)", fontSize: 14 }}>
           Typed SSE streaming with tool traces, rate limiting, and security headers.
         </p>
+        <div className="export-actions" role="group" aria-label="Export conversation">
+          <button type="button" onClick={() => onExport("md")} disabled={exportDisabled}>
+            Export Markdown
+          </button>
+          <button type="button" onClick={() => onExport("json")} disabled={exportDisabled}>
+            Export JSON
+          </button>
+        </div>
       </header>
 
       <section className="messages">

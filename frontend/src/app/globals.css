@@ -157,6 +157,19 @@ button.clear {
   color: var(--muted);
 }
 
+.export-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.export-actions button {
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
