@@ -104,9 +104,19 @@ export function useAgentStream() {
   }, []);
 
   const stop = useCallback(() => {
-    abortRef.current?.abort();
+    if (!abortRef.current) return;
+    abortRef.current.abort();
     abortRef.current = null;
     setIsStreaming(false);
+    // Keep whatever the assistant already sent, but drop the placeholder when nothing arrived,
+    // so an empty assistant turn is neither shown nor sent back as history.
+    setMessages((current) => {
+      const last = current[current.length - 1];
+      if (last?.role === "assistant" && last.content === "" && (last.tools ?? []).length === 0) {
+        return current.slice(0, -1);
+      }
+      return current;
+    });
   }, []);
 
   const clear = useCallback(() => {

@@ -252,3 +252,72 @@ describe("conversation export", () => {
     }
   });
 });
+
+describe("stop generation", () => {
+  const mockedStop = vi.fn();
+
+  function mockStreaming(isStreaming: boolean) {
+    mockedUseAgentStream.mockReturnValue({
+      messages: [
+        { id: "user-1", role: "user", content: "Question" },
+        { id: "assistant-1", role: "assistant", content: "Partial" },
+      ],
+      isStreaming,
+      error: null,
+      send: mockedSend,
+      stop: mockedStop,
+      clear: vi.fn(),
+    });
+  }
+
+  beforeEach(() => {
+    mockedStop.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows a Stop button with an Escape hint while streaming", () => {
+    mockStreaming(true);
+    render(createElement(HomePage));
+
+    const stopButton = screen.getByRole("button", { name: "Stop" });
+    expect(stopButton.getAttribute("aria-keyshortcuts")).toBe("Escape");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.getByText("Esc to stop")).toBeTruthy();
+
+    fireEvent.click(stopButton);
+    expect(mockedStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops the stream when Escape is pressed", () => {
+    mockStreaming(true);
+    render(createElement(HomePage));
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(mockedStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores Escape while an IME composition is active", () => {
+    mockStreaming(true);
+    render(createElement(HomePage));
+
+    fireEvent.keyDown(window, { key: "Escape", isComposing: true });
+
+    expect(mockedStop).not.toHaveBeenCalled();
+  });
+
+  it("ignores Escape when nothing is streaming", () => {
+    mockStreaming(false);
+    render(createElement(HomePage));
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(mockedStop).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+});

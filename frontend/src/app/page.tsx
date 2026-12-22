@@ -24,6 +24,17 @@ export default function HomePage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isStreaming) return;
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      stop();
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [isStreaming, stop]);
+
   const copyMessage = async (messageId: string, content: string) => {
     try {
       await navigator.clipboard.writeText(content);
@@ -145,14 +156,22 @@ export default function HomePage() {
             aria-label="Message"
           />
           <div className="composer-footer">
-            <span>Enter to send · Shift+Enter for newline</span>
+            <span>
+              {isStreaming ? "Esc to stop" : "Enter to send · Shift+Enter for newline"}
+            </span>
             {input.length > 0 && (
               <span aria-live="polite">{input.length} characters</span>
             )}
           </div>
         </div>
         {isStreaming ? (
-          <button type="button" className="stop" onClick={stop}>
+          <button
+            type="button"
+            className="stop"
+            onClick={stop}
+            aria-keyshortcuts="Escape"
+            title="Stop generating (Esc)"
+          >
             Stop
           </button>
         ) : (
