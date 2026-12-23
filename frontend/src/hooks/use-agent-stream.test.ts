@@ -431,3 +431,119 @@ describe("useAgentStream", () => {
     expect(result.current.error).toBeNull();
   });
 });
+
+describe("useAgentStream stop", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // A response that sends the given chunks, then stays open until the request is aborted.
+  function stubOpenStream(chunks: string[]) {
+    const encoder = new TextEncoder();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+            init?.signal?.addEventListener("abort", () => {
+              controller.error(new DOMException("Aborted", "AbortError"));
+            });
+          },
+        });
+        return Promise.resolve(new Response(body, { status: 200 }));
+      }),
+    );
+  }
+
+  it("keeps the partial reply received before stopping", async () => {
+    stubOpenStream(['event: token\ndata: {"text":"Partial ans"}\n\n']);
+    const { result } = renderHook(() => useAgentStream());
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.send("question");
+    });
+    await waitFor(() => {
+      expect(result.current.messages.at(-1)?.content).toBe("Partial ans");
+    });
+
+    act(() => {
+      result.current.stop();
+    });
+    await act(async () => {
+      await sendPromise;
+    });
+
+    expect(result.current.isStreaming).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.messages.map(({ role, content }) => ({ role, content }))).toEqual([
+      { role: "user", content: "question" },
+      { role: "assistant", content: "Partial ans" },
+    ]);
+  });
+
+  it("drops the empty assistant placeholder when stopped before any output", async () => {
+    stubOpenStream([]);
+    const { result } = renderHook(() => useAgentStream());
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.send("question");
+    });
+    await waitFor(() => {
+      expect(result.current.isStreaming).toBe(true);
+    });
+
+    act(() => {
+      result.current.stop();
+    });
+    await act(async () => {
+      await sendPromise;
+    });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.messages.map(({ role, content }) => ({ role, content }))).toEqual([
+      { role: "user", content: "question" },
+    ]);
+  });
+
+  it("keeps an assistant turn that only has tool calls so far", async () => {
+    stubOpenStream(['event: tool_call\ndata: {"id":"tc-1","name":"search","arguments":{}}\n\n']);
+    const { result } = renderHook(() => useAgentStream());
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.send("question");
+    });
+    await waitFor(() => {
+      expect(result.current.messages.at(-1)?.tools).toHaveLength(1);
+    });
+
+    act(() => {
+      result.current.stop();
+    });
+    await act(async () => {
+      await sendPromise;
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages[1]?.tools?.[0]?.name).toBe("search");
+  });
+
+  it("does nothing when no stream is active", () => {
+    const { result } = renderHook(() => useAgentStream());
+
+    act(() => {
+      result.current.stop();
+    });
+
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.isStreaming).toBe(false);
+  });
+});
