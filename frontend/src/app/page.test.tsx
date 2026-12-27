@@ -321,3 +321,33 @@ describe("stop generation", () => {
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 });
+
+describe("assistant response metadata chip", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows duration and tokens on completed assistant replies that have meta", () => {
+    mockMessages([
+      { id: "user-1", role: "user", content: "Question" },
+      {
+        id: "assistant-1",
+        role: "assistant",
+        content: "Answer",
+        meta: { durationMs: 1234, usage: { prompt_tokens: 20, completion_tokens: 148 } },
+      },
+      { id: "assistant-2", role: "assistant", content: "No telemetry" },
+    ]);
+
+    const { container } = render(createElement(HomePage));
+    const chips = container.querySelectorAll(".response-meta");
+
+    expect(chips).toHaveLength(1);
+    expect(chips[0]?.textContent).toBe("1.2s · 148 tokens");
+    expect(chips[0]?.getAttribute("title")).toBe(
+      "Response time 1.2s, 20 prompt tokens, 148 completion tokens",
+    );
+    expect(chips[0]?.closest("article")?.textContent).toContain("Answer");
+  });
+});

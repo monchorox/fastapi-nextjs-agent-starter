@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useAgentStream } from "@/hooks/use-agent-stream";
+import { describeResponseMeta, formatResponseMeta } from "@/lib/sse";
 import {
   exportableMessages,
   exportAsJson,
@@ -138,6 +139,11 @@ export default function HomePage() {
                   )}
                 </>
               )}
+            {m.role === "assistant" && m.meta && (
+              <span className="response-meta" title={describeResponseMeta(m.meta)}>
+                {formatResponseMeta(m.meta)}
+              </span>
+            )}
           </article>
         ))}
       </section>

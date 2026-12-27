@@ -129,7 +129,7 @@ Open `http://localhost:3000` and send a message.
 | `tool_call` | `{"id", "name", "arguments"}` | Agent invoked a tool |
 | `tool_result` | `{"id", "name", "output"}` | Tool returned output |
 | `token` | `{"text"}` | Incremental assistant text chunk |
-| `done` | `{"mode": "mock" \| "live"}` | Stream completed cleanly |
+| `done` | `{"mode": "mock" \| "live", "duration_ms": 1234, "usage"?: {"prompt_tokens": 20, "completion_tokens": 148}}` | Stream completed cleanly. `usage` is present only when the provider reports it (live mode requests it with `stream_options.include_usage`) |
 | `error` | `{"message"}` | Recoverable upstream/runtime error |
 
 ## Environment Variables

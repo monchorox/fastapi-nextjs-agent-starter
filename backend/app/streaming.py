@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -28,11 +29,42 @@ def format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _token_count(value: Any) -> int | None:
+    # bool is an int subclass; a provider sending true/false is not a count.
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def parse_usage(raw: Any) -> dict[str, int] | None:
+    """Keep the prompt/completion token counts an OpenAI-compatible chunk reports, if any."""
+    if not isinstance(raw, dict):
+        return None
+    usage = {
+        key: count
+        for key in ("prompt_tokens", "completion_tokens")
+        if (count := _token_count(raw.get(key))) is not None
+    }
+    return usage or None
+
+
+def done_event(mode: str, started: float, usage: dict[str, int] | None = None) -> str:
+    """The final `done` event, with the elapsed time and token usage when the provider sent it."""
+    data: dict[str, Any] = {
+        "mode": mode,
+        "duration_ms": round((time.perf_counter() - started) * 1000),
+    }
+    if usage:
+        data["usage"] = usage
+    return format_sse("done", data)
+
+
 async def stream_mock_agent(
     prompt: str,
     system_prompt: str | None = None,
 ) -> AsyncIterator[str]:
     """Zero-config local agent stream so the starter works immediately without API keys."""
+    started = time.perf_counter()
     yield format_sse(
         "tool_call",
         {"id": "call_1", "name": "analyze_prompt", "arguments": {"chars": len(prompt)}},
@@ -53,7 +85,7 @@ async def stream_mock_agent(
         yield format_sse("token", {"text": f"{word} "})
         await asyncio.sleep(0.015)
 
-    yield format_sse("done", {"mode": "mock"})
+    yield done_event("mock", started)
 
 
 async def stream_openai_compatible(
@@ -63,6 +95,7 @@ async def stream_openai_compatible(
     system_prompt: str | None = None,
 ) -> AsyncIterator[str]:
     """Stream tokens from any OpenAI-compatible /chat/completions endpoint."""
+    started = time.perf_counter()
     base_url = settings.llm_base_url.rstrip("/")
 
     try:
@@ -123,6 +156,8 @@ async def stream_openai_compatible(
         "model": model_override or settings.llm_model,
         "messages": prepared_messages,
         "stream": True,
+        # Ask for a final usage chunk; providers that do not support it simply omit it.
+        "stream_options": {"include_usage": True},
     }
     headers = {
 
@@ -144,22 +179,24 @@ async def stream_openai_compatible(
             )
             return
 
+        usage: dict[str, int] | None = None
         async for line in response.aiter_lines():
             if not line.startswith("data: "):
                 continue
             raw = line[6:].strip()
             if raw == "[DONE]":
-                yield format_sse("done", {"mode": "live"})
+                yield done_event("live", started, usage)
                 return
             try:
                 chunk = json.loads(raw)
             except json.JSONDecodeError:
                 continue
+            usage = parse_usage(chunk.get("usage")) or usage
             delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
             if text := delta.get("content"):
                 yield format_sse("token", {"text": text})
 
-    yield format_sse("done", {"mode": "live"})
+        yield done_event("live", started, usage)
 
 
 async def stream_agent_response(

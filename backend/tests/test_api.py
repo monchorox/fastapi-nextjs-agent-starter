@@ -686,3 +686,144 @@ async def test_stream_response_closes_body_iterator_when_send_is_cancelled() -> 
         await response.stream_response(cancel_on_body)
 
     assert body_closed.is_set()
+
+
+def _sse_events(chunks: list[str]) -> list[tuple[str, dict]]:
+    events = []
+    for chunk in chunks:
+        lines = chunk.strip().splitlines()
+        events.append(
+            (
+                lines[0].removeprefix("event: ").strip(),
+                json.loads(lines[1].removeprefix("data: ").strip()),
+            )
+        )
+    return events
+
+
+def _mock_provider(monkeypatch: pytest.MonkeyPatch, lines: list[str]) -> dict:
+    from app import streaming
+
+    captured: dict = {}
+
+    class MockResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def aiter_lines(self):
+            for line in lines:
+                yield line
+
+    class MockClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def stream(self, method, url, **kwargs):
+            captured.update(kwargs["json"])
+            return MockResponse()
+
+    monkeypatch.setattr(streaming.httpx, "AsyncClient", MockClient)
+    return captured
+
+
+@pytest.mark.anyio
+async def test_mock_done_event_reports_duration_without_usage() -> None:
+    from app import streaming
+
+    chunks = [chunk async for chunk in streaming.stream_mock_agent("hi")]
+    name, done = _sse_events(chunks)[-1]
+
+    assert name == "done"
+    assert done["mode"] == "mock"
+    assert isinstance(done["duration_ms"], int)
+    assert done["duration_ms"] >= 0
+    assert "usage" not in done
+
+
+@pytest.mark.anyio
+async def test_live_done_event_reports_provider_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import streaming
+
+    captured = _mock_provider(
+        monkeypatch,
+        [
+            'data: {"choices": [{"delta": {"content": "Hi"}}]}',
+            (
+                'data: {"choices": [], "usage": {"prompt_tokens": 12, '
+                '"completion_tokens": 3, "total_tokens": 15}}'
+            ),
+            "data: [DONE]",
+        ],
+    )
+
+    chunks = [
+        chunk
+        async for chunk in streaming.stream_openai_compatible(
+            [ChatMessage(role="user", content="Hello")],
+            Settings(llm_api_key="test-key"),
+        )
+    ]
+    events = _sse_events(chunks)
+
+    assert captured["stream_options"] == {"include_usage": True}
+    assert events[0] == ("token", {"text": "Hi"})
+    name, done = events[-1]
+    assert name == "done"
+    assert done["mode"] == "live"
+    assert isinstance(done["duration_ms"], int)
+    assert done["usage"] == {"prompt_tokens": 12, "completion_tokens": 3}
+
+
+@pytest.mark.anyio
+async def test_live_done_event_omits_usage_when_provider_sends_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app import streaming
+
+    _mock_provider(
+        monkeypatch,
+        ['data: {"choices": [{"delta": {"content": "Hi"}}]}'],
+    )
+
+    chunks = [
+        chunk
+        async for chunk in streaming.stream_openai_compatible(
+            [ChatMessage(role="user", content="Hello")],
+            Settings(llm_api_key="test-key"),
+        )
+    ]
+    name, done = _sse_events(chunks)[-1]
+
+    assert name == "done"
+    assert "duration_ms" in done
+    assert "usage" not in done
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ({"prompt_tokens": 5, "completion_tokens": 7}, {"prompt_tokens": 5, "completion_tokens": 7}),
+        ({"completion_tokens": 7}, {"completion_tokens": 7}),
+        ({"prompt_tokens": True, "completion_tokens": -1}, None),
+        ({"prompt_tokens": "5", "completion_tokens": 1.5}, None),
+        (None, None),
+        ([], None),
+    ],
+)
+def test_parse_usage_keeps_only_valid_counts(raw, expected) -> None:
+    from app.streaming import parse_usage
+
+    assert parse_usage(raw) == expected
