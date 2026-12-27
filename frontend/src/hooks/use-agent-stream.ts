@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { feedSSEBuffer, type ChatItem, type ToolTrace } from "@/lib/sse";
+import {
+  feedSSEBuffer,
+  isValidResponseMeta,
+  parseDoneMeta,
+  type ChatItem,
+  type ToolTrace,
+} from "@/lib/sse";
 
 // Re-exported for existing callers; the parser lives in lib/sse.ts.
 export { parseSSEBlock } from "@/lib/sse";
@@ -29,7 +35,8 @@ function isValidChatItem(item: unknown): item is ChatItem {
     typeof candidate.content === "string" &&
     candidate.content.length > 0 &&
     (candidate.tools === undefined ||
-      (Array.isArray(candidate.tools) && candidate.tools.every(isValidToolTrace)))
+      (Array.isArray(candidate.tools) && candidate.tools.every(isValidToolTrace))) &&
+    (candidate.meta === undefined || isValidResponseMeta(candidate.meta))
   );
 }
 
@@ -222,6 +229,13 @@ export function useAgentStream() {
                     : m,
                 ),
               );
+            } else if (parsed.event === "done") {
+              const meta = parseDoneMeta(parsed.data);
+              if (meta) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === assistantId ? { ...m, meta } : m)),
+                );
+              }
             } else if (parsed.event === "error") {
               setError(parsed.data.message);
             }

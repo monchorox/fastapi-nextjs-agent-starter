@@ -547,3 +547,70 @@ describe("useAgentStream stop", () => {
     expect(result.current.isStreaming).toBe(false);
   });
 });
+
+describe("useAgentStream response metadata", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function sendWith(done: string) {
+    const stream = createSSEStream([
+      'event: token\ndata: {"text":"Hi"}\n\n',
+      `event: done\ndata: ${done}\n\n`,
+    ]);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream, { status: 200 })));
+    const { result } = renderHook(() => useAgentStream());
+    await act(async () => {
+      await result.current.send("hello");
+    });
+    return result;
+  }
+
+  it("stores duration and usage from the done event on the assistant message", async () => {
+    const result = await sendWith(
+      '{"mode":"live","duration_ms":1234,"usage":{"prompt_tokens":20,"completion_tokens":148}}',
+    );
+
+    expect(result.current.messages[0]?.meta).toBeUndefined();
+    expect(result.current.messages[1]).toMatchObject({
+      role: "assistant",
+      content: "Hi",
+      meta: { durationMs: 1234, usage: { prompt_tokens: 20, completion_tokens: 148 } },
+    });
+    await waitFor(() => {
+      const saved = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
+      expect(saved[1]?.meta).toEqual({
+        durationMs: 1234,
+        usage: { prompt_tokens: 20, completion_tokens: 148 },
+      });
+    });
+  });
+
+  it("leaves meta unset when the done event has no duration", async () => {
+    const result = await sendWith('{"mode":"mock"}');
+
+    expect(result.current.messages[1]?.content).toBe("Hi");
+    expect(result.current.messages[1]?.meta).toBeUndefined();
+  });
+
+  it("hydrates stored meta and drops messages whose meta is malformed", () => {
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify([
+        { id: "m1", role: "assistant", content: "Kept", meta: { durationMs: 900 } },
+        { id: "m2", role: "assistant", content: "Bad", meta: { durationMs: "slow" } },
+      ]),
+    );
+
+    const { result } = renderHook(() => useAgentStream());
+
+    expect(result.current.messages).toEqual([
+      { id: "m1", role: "assistant", content: "Kept", meta: { durationMs: 900 } },
+    ]);
+  });
+});

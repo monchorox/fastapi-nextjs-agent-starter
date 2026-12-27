@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { feedSSEBuffer, parseSSEBlock, type AgentSSEEvent } from "./sse";
+import {
+  describeResponseMeta,
+  feedSSEBuffer,
+  formatResponseMeta,
+  isValidResponseMeta,
+  parseDoneMeta,
+  parseSSEBlock,
+  type AgentSSEEvent,
+} from "./sse";
 
 /** Feeds chunks in order, as the stream reader does, and collects every parsed event. */
 function feedAll(chunks: string[]): { events: AgentSSEEvent[]; rest: string } {
@@ -108,5 +116,68 @@ describe("feedSSEBuffer", () => {
       { event: "token", data: { text: "before" } },
       { event: "token", data: { text: "after" } },
     ]);
+  });
+});
+
+describe("parseDoneMeta", () => {
+  it("reads duration and token usage from a done payload", () => {
+    expect(
+      parseDoneMeta({
+        duration_ms: 1234,
+        usage: { prompt_tokens: 20, completion_tokens: 148, total_tokens: 168 },
+      }),
+    ).toEqual({ durationMs: 1234, usage: { prompt_tokens: 20, completion_tokens: 148 } });
+  });
+
+  it("keeps the duration when usage is missing or has no valid counts", () => {
+    expect(parseDoneMeta({ duration_ms: 50 })).toEqual({ durationMs: 50 });
+    expect(parseDoneMeta({ duration_ms: 50, usage: { completion_tokens: "3" } })).toEqual({
+      durationMs: 50,
+    });
+  });
+
+  it("returns undefined when the backend sent no usable duration", () => {
+    expect(parseDoneMeta({})).toBeUndefined();
+    expect(parseDoneMeta({ duration_ms: -1 })).toBeUndefined();
+    expect(parseDoneMeta({ duration_ms: 1.5 })).toBeUndefined();
+  });
+});
+
+describe("formatResponseMeta", () => {
+  it("shows seconds and completion tokens", () => {
+    expect(formatResponseMeta({ durationMs: 1234, usage: { completion_tokens: 148 } })).toBe(
+      "1.2s · 148 tokens",
+    );
+  });
+
+  it("uses milliseconds under one second and the singular for one token", () => {
+    expect(formatResponseMeta({ durationMs: 850, usage: { completion_tokens: 1 } })).toBe(
+      "850 ms · 1 token",
+    );
+  });
+
+  it("shows only the duration when there are no completion tokens", () => {
+    expect(formatResponseMeta({ durationMs: 2000, usage: { prompt_tokens: 9 } })).toBe("2.0s");
+  });
+
+  it("describes every value it has for the tooltip", () => {
+    expect(
+      describeResponseMeta({
+        durationMs: 1234,
+        usage: { prompt_tokens: 20, completion_tokens: 148 },
+      }),
+    ).toBe("Response time 1.2s, 20 prompt tokens, 148 completion tokens");
+    expect(describeResponseMeta({ durationMs: 40 })).toBe("Response time 40 ms");
+  });
+});
+
+describe("isValidResponseMeta", () => {
+  it("accepts well-formed meta and rejects anything else", () => {
+    expect(isValidResponseMeta({ durationMs: 10 })).toBe(true);
+    expect(isValidResponseMeta({ durationMs: 10, usage: { completion_tokens: 2 } })).toBe(true);
+    expect(isValidResponseMeta({ durationMs: "10" })).toBe(false);
+    expect(isValidResponseMeta({ durationMs: 10, usage: { completion_tokens: -2 } })).toBe(false);
+    expect(isValidResponseMeta({ durationMs: 10, usage: null })).toBe(false);
+    expect(isValidResponseMeta(null)).toBe(false);
   });
 });
