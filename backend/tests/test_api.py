@@ -827,3 +827,70 @@ def test_parse_usage_keeps_only_valid_counts(raw, expected) -> None:
     from app.streaming import parse_usage
 
     assert parse_usage(raw) == expected
+
+
+TOKEN = "s3cret-token"
+CHAT_BODY = {"messages": [{"role": "user", "content": "hello agent"}]}
+
+
+async def _call(app, method: str, path: str, headers: dict[str, str] | None = None):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        if method == "POST":
+            return await client.post(path, json=CHAT_BODY, headers=headers)
+        return await client.get(path, headers=headers)
+
+
+@pytest.mark.anyio
+async def test_api_is_open_when_auth_token_unset() -> None:
+    app = create_app(Settings())
+    assert (await _call(app, "GET", "/api/config")).status_code == 200
+    assert (await _call(app, "POST", "/api/chat/stream")).status_code == 200
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "headers",
+    [
+        None,
+        {"Authorization": "Bearer wrong-token"},
+        {"Authorization": f"Basic {TOKEN}"},
+        {"Authorization": "Bearer"},
+        {"Authorization": TOKEN},
+    ],
+)
+@pytest.mark.parametrize(("method", "path"), [("GET", "/api/config"), ("POST", "/api/chat/stream")])
+async def test_api_rejects_missing_or_invalid_token(method: str, path: str, headers) -> None:
+    app = create_app(Settings(api_auth_token=TOKEN))
+    res = await _call(app, method, path, headers)
+    assert res.status_code == 401
+    assert res.json() == {"detail": "Unauthorized"}
+    assert res.headers["www-authenticate"] == "Bearer"
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert TOKEN not in res.text
+
+
+@pytest.mark.anyio
+async def test_api_accepts_valid_token() -> None:
+    app = create_app(Settings(api_auth_token=TOKEN))
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    assert (await _call(app, "GET", "/api/config", headers)).status_code == 200
+    res = await _call(app, "POST", "/api/chat/stream", {"Authorization": f"bearer {TOKEN}"})
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/event-stream")
+
+
+@pytest.mark.anyio
+async def test_health_stays_public_when_auth_token_set() -> None:
+    app = create_app(Settings(api_auth_token=TOKEN))
+    assert (await _call(app, "GET", "/health")).status_code == 200
+    assert (await _call(app, "GET", "/health/ready")).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_auth_runs_before_body_validation() -> None:
+    app = create_app(Settings(api_auth_token=TOKEN))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        res = await client.post("/api/chat/stream", json={"messages": "not-a-list"})
+    assert res.status_code == 401

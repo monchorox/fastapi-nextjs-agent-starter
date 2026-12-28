@@ -144,6 +144,7 @@ Copy `.env.example` to `.env`:
 | `RATE_LIMIT_REQUESTS` | `60` | Max requests per IP per window |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding window duration in seconds |
 | `MAX_PROMPT_LENGTH` | `8000` | Longest new user message (characters, 1–16000) `/api/chat/stream` accepts; longer ones get HTTP 422 |
+| `API_AUTH_TOKEN` | `""` | Optional shared secret. When set, `/api/*` requires `Authorization: Bearer <token>` (checked in constant time) and answers HTTP 401 otherwise; `/health` and `/health/ready` stay public. Leave empty for open local development. The bundled frontend does not send it (a token in browser code is public), so set it when the API is called from a server-side proxy or another backend |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Backend base URL used by Next.js |
 
 ## Local Ollama Setup
