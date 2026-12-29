@@ -3,9 +3,11 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+from starlette.responses import PlainTextResponse
 
 from app.config import Settings
 from app.main import create_app
+from app.middleware import RateLimitMiddleware
 from app.streaming import ChatMessage, ChatStreamRequest
 
 
@@ -97,6 +99,106 @@ async def test_rate_limit_enforced_with_security_headers() -> None:
     assert limited.headers["x-content-type-options"] == "nosniff"
     assert limited.headers["x-frame-options"] == "DENY"
     assert limited.headers["referrer-policy"] == "no-referrer"
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def ok_app(scope, receive, send) -> None:
+    await PlainTextResponse("ok")(scope, receive, send)
+
+
+def limited_client(limiter: RateLimitMiddleware, ip: str = "203.0.113.1") -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=limiter, client=(ip, 50000))
+    return httpx.AsyncClient(transport=transport, base_url="http://test")
+
+
+@pytest.mark.anyio
+async def test_rate_limit_window_slides_with_the_clock() -> None:
+    clock = FakeClock()
+    limiter = RateLimitMiddleware(ok_app, max_requests=2, window_seconds=60, clock=clock)
+    async with limited_client(limiter) as client:
+        assert (await client.get("/api/x")).status_code == 200
+        clock.now += 20
+        assert (await client.get("/api/x")).status_code == 200
+        clock.now += 10
+        limited = await client.get("/api/x")
+        assert limited.status_code == 429
+        # The first hit (t=1000) leaves the window at t=1060; now is t=1030.
+        assert limited.headers["retry-after"] == "30"
+        assert limited.json() == {
+            "detail": "Rate limit exceeded. Try again shortly.",
+            "retry_after": 30,
+        }
+        clock.now += 30
+        assert (await client.get("/api/x")).status_code == 200
+        assert (await client.get("/api/x")).status_code == 429
+
+
+@pytest.mark.anyio
+async def test_rate_limit_counts_each_client_ip_separately() -> None:
+    clock = FakeClock()
+    limiter = RateLimitMiddleware(ok_app, max_requests=1, window_seconds=60, clock=clock)
+    async with limited_client(limiter, "203.0.113.1") as first:
+        assert (await first.get("/api/x")).status_code == 200
+        assert (await first.get("/api/x")).status_code == 429
+    async with limited_client(limiter, "203.0.113.2") as second:
+        assert (await second.get("/api/x")).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_rate_limit_exempts_health_routes() -> None:
+    limiter = RateLimitMiddleware(ok_app, max_requests=1, window_seconds=60, clock=FakeClock())
+    async with limited_client(limiter) as client:
+        for _ in range(3):
+            assert (await client.get("/health")).status_code == 200
+            assert (await client.get("/health/ready")).status_code == 200
+        assert (await client.get("/api/x")).status_code == 200
+        assert (await client.get("/api/x")).status_code == 429
+
+
+@pytest.mark.anyio
+async def test_rate_limit_zero_disables_the_limiter() -> None:
+    limiter = RateLimitMiddleware(ok_app, max_requests=0, window_seconds=60, clock=FakeClock())
+    async with limited_client(limiter) as client:
+        for _ in range(5):
+            assert (await client.get("/api/x")).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_rate_limit_setting_zero_disables_it_in_the_app() -> None:
+    app = create_app(Settings(rate_limit_requests=0))
+    transport = httpx.ASGITransport(app=app)
+    payload = {"messages": [{"role": "user", "content": "ping"}]}
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for _ in range(3):
+            assert (await client.post("/api/chat/stream", json=payload)).status_code == 200
+
+
+def test_rate_limit_settings_reject_negative_or_empty_windows() -> None:
+    with pytest.raises(ValueError):
+        Settings(rate_limit_requests=-1)
+    with pytest.raises(ValueError):
+        Settings(rate_limit_window_seconds=0)
+
+
+@pytest.mark.anyio
+async def test_rate_limit_forgets_idle_clients() -> None:
+    clock = FakeClock()
+    limiter = RateLimitMiddleware(ok_app, max_requests=5, window_seconds=60, clock=clock)
+    for i in range(3):
+        async with limited_client(limiter, f"203.0.113.{i}") as client:
+            assert (await client.get("/api/x")).status_code == 200
+    assert len(limiter._hits) == 3
+    clock.now += 61
+    async with limited_client(limiter, "198.51.100.7") as client:
+        assert (await client.get("/api/x")).status_code == 200
+    assert list(limiter._hits) == ["198.51.100.7"]
+
 
 @pytest.mark.anyio
 async def test_get_config_mock_mode_and_security_headers() -> None:

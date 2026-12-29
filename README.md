@@ -141,7 +141,7 @@ Copy `.env.example` to `.env`:
 | `LLM_API_KEY` | `""` | Leave empty for mock mode; set for live LLM streaming |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | Any OpenAI-compatible base URL |
 | `LLM_MODEL` | `gpt-4o-mini` | Model ID sent to the provider |
-| `RATE_LIMIT_REQUESTS` | `60` | Max requests per IP per window |
+| `RATE_LIMIT_REQUESTS` | `60` | Max requests per client IP per window on `/api/*` (`/health` and `/health/ready` are exempt). Over the limit the API answers HTTP 429 with a `Retry-After` header (seconds until a slot frees up). `0` turns the limiter off |
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding window duration in seconds |
 | `MAX_PROMPT_LENGTH` | `8000` | Longest new user message (characters, 1–16000) `/api/chat/stream` accepts; longer ones get HTTP 422 |
 | `API_AUTH_TOKEN` | `""` | Optional shared secret. When set, `/api/*` requires `Authorization: Bearer <token>` (checked in constant time) and answers HTTP 401 otherwise; `/health` and `/health/ready` stay public. Leave empty for open local development. The bundled frontend does not send it (a token in browser code is public), so set it when the API is called from a server-side proxy or another backend |

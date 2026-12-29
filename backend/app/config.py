@@ -10,8 +10,9 @@ class Settings(BaseSettings):
     app_name: str = "FastAPI + Next.js Agent Starter"
     app_version: str = "0.1.0"
     cors_origins: list[str] = ["http://localhost:3000"]
-    rate_limit_requests: int = 60
-    rate_limit_window_seconds: int = 60
+    # Requests allowed per client IP per window on /api/*. 0 turns the limiter off.
+    rate_limit_requests: int = Field(default=60, ge=0)
+    rate_limit_window_seconds: int = Field(default=60, ge=1)
     # Capped at ChatMessage.content max_length (16_000): larger values could never be reached.
     max_prompt_length: int = Field(default=8000, ge=1, le=16_000)
     # Optional shared bearer token for /api/*. Empty keeps the API open (local dev default).
