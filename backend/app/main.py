@@ -1,10 +1,11 @@
 """FastAPI application factory for the FastAPI + Next.js Agent Starter."""
 
 import asyncio
+import hmac
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from httpx import AsyncClient, HTTPError, Timeout, TimeoutException
@@ -33,8 +34,33 @@ class ClosingStreamingResponse(StreamingResponse):
                 await close()
 
 
+def bearer_token_guard(expected: str):
+    """Build a dependency that requires `Authorization: Bearer <expected>`.
+
+    An empty `expected` disables the check, so local development stays open.
+    """
+
+    expected_bytes = expected.encode("utf-8")
+
+    async def require_token(request: Request) -> None:
+        if not expected_bytes:
+            return
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+            token.strip().encode("utf-8"), expected_bytes
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Unauthorized",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    return require_token
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     runtime = settings or Settings()
+    require_api_token = Depends(bearer_token_guard(runtime.api_auth_token))
     app = FastAPI(title=runtime.app_name, version=runtime.app_version)
     app.state.settings = runtime
 
@@ -183,14 +209,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
 
-    @app.get("/api/config")
+    @app.get("/api/config", dependencies=[require_api_token])
     async def config() -> dict[str, str]:
         return {
             "mode": "live" if runtime.llm_api_key else "mock",
             "model": runtime.llm_model,
         }
 
-    @app.post("/api/chat/stream")
+    @app.post("/api/chat/stream", dependencies=[require_api_token])
     async def chat_stream(payload: ChatStreamRequest) -> StreamingResponse:
         # Only the new prompt (the latest user turn) is checked, so a history saved under an
         # older or larger limit keeps working.
